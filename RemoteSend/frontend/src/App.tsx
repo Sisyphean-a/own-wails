@@ -1,0 +1,1431 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { EventsOn, ClipboardSetText } from "../wailsjs/runtime/runtime";
+import * as api from "./api";
+import { Modal } from "./Modal";
+import { DirectoryPicker, type BrowserRequest } from "./DirectoryPicker";
+import type {
+  Bootstrap,
+  Settings,
+  Server,
+  FileItem,
+  Snapshot,
+  Fault,
+  SecretChange,
+} from "./api";
+
+const labels: Record<string, string> = {
+  pending: "待发送",
+  uploading: "正在上传",
+  success: "成功",
+  failed: "失败",
+  skipped: "已跳过",
+  cancelled: "已取消",
+  not_sent: "未发送",
+  connecting: "正在连接",
+  awaiting_input: "等待确认",
+  cancelling: "正在取消",
+  completed: "处理结束",
+};
+const terminal = (s?: Snapshot | null) =>
+  !!s && ["completed", "failed", "cancelled"].includes(s.state);
+const clone = <T,>(v: T): T => structuredClone(v);
+function bytes(value: string | null) {
+  if (value === null) return "—";
+  const n = BigInt(value);
+  if (n < 1024n) return n + " B";
+  if (n < 1048576n) return Number((n * 10n) / 1024n) / 10 + " KB";
+  if (n < 1073741824n) return Number((n * 10n) / 1048576n) / 10 + " MB";
+  return Number((n * 10n) / 1073741824n) / 10 + " GB";
+}
+function stateText(s: Snapshot | null) {
+  if (!s) return "待发送";
+  if (s.kind === "test" && s.state === "completed")
+    return "SSH 与 SFTP 连接成功";
+  if (s.kind === "trust" && s.state === "completed") return "主机信任已更新";
+  if (s.kind === "browse")
+    return s.state === "browsing"
+      ? "正在浏览远程目录"
+      : terminal(s)
+        ? "目录浏览已结束"
+        : (labels[s.state] ?? s.state);
+  if (s.state === "completed") {
+    const failed = s.files.filter(
+      (f) => f.state === "failed" || f.state === "not_sent",
+    ).length;
+    return failed
+      ? "处理结束 · 含未成功文件"
+      : s.files.every((f) => f.state === "success")
+        ? "全部发送成功"
+        : "处理结束";
+  }
+  return labels[s.state] ?? s.state;
+}
+function ErrorBox({ error }: { error: Fault | null }) {
+  return error ? (
+    <div className="error-box" role="alert">
+      {error.message}
+    </div>
+  ) : null;
+}
+function FileList({
+  files,
+  onOpen,
+}: {
+  files: FileItem[];
+  onOpen: (f: FileItem) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [top, setTop] = useState(0);
+  const [height, setHeight] = useState(400);
+  useEffect(() => {
+    const el = ref.current!;
+    const observer = new ResizeObserver(() => setHeight(el.clientHeight));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const virtual = files.length > 200;
+  const start = virtual ? Math.max(0, Math.floor(top / 40) - 4) : 0;
+  const end = virtual
+    ? Math.min(files.length, start + Math.ceil(height / 40) + 8)
+    : files.length;
+  return (
+    <section className="file-list" aria-label="本次文件">
+      <div className="file-heading">
+        <span>文件</span>
+        <span>大小</span>
+        <span>状态</span>
+      </div>
+      <div
+        className="file-scroll"
+        ref={ref}
+        onScroll={(e) => setTop(e.currentTarget.scrollTop)}
+      >
+        {virtual && <div style={{ height: start * 40 }} />}
+        {files.slice(start, end).map((f) => (
+          <button
+            key={f.id}
+            className="file-row"
+            onClick={() => onOpen(f)}
+            title={
+              f.localPath + "\n" + (f.error?.message ?? "查看文件位置与结果")
+            }
+          >
+            <span className="file-name">
+              <strong>{f.name}</strong>
+              <small>
+                {f.cleanupPath
+                  ? "临时文件未清理"
+                  : (f.error?.message ?? f.localPath)}
+              </small>
+            </span>
+            <span className="mono muted">{bytes(f.sizeBytes)}</span>
+            <span className={"state " + f.state}>
+              {labels[f.state] ?? f.state}
+            </span>
+          </button>
+        ))}
+        {virtual && <div style={{ height: (files.length - end) * 40 }} />}
+      </div>
+    </section>
+  );
+}
+const newServer = (): Server => ({
+  id: crypto.randomUUID(),
+  name: "",
+  host: "",
+  port: 22,
+  username: "",
+  authType: "privateKey",
+  privateKeyPath: "",
+  rememberSecret: false,
+  directories: [],
+  defaultDirectoryId: null,
+});
+export default function App() {
+  const [boot, setBoot] = useState<Bootstrap | null>(null);
+  const [settings, setSettings] = useState<Settings>({
+    schemaVersion: 1,
+    servers: [],
+  });
+  const [baseline, setBaseline] = useState<Settings>({
+    schemaVersion: 1,
+    servers: [],
+  });
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [error, setError] = useState<Fault | null>(null);
+  const [working, setWorking] = useState(false);
+  const [selected, setSelected] = useState("");
+  const [serverId, setServerId] = useState("");
+  const [directory, setDirectory] = useState("");
+  const [query, setQuery] = useState("");
+  const [dirty, setDirty] = useState(false);
+  const [secrets, setSecrets] = useState<Record<string, SecretChange>>({});
+  const [closeDialog, setCloseDialog] = useState(false);
+  const [switchTo, setSwitchTo] = useState<string | null>(null);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<FileItem | null>(null);
+  const [cleanupDialog, setCleanupDialog] = useState(false);
+  const [cleanupCopyError, setCleanupCopyError] = useState<Fault | null>(null);
+  const [dismissedChallenge, setDismissedChallenge] = useState("");
+  const [secretInput, setSecretInput] = useState("");
+  const [trustDialog, setTrustDialog] = useState(false);
+  const [browserRequest, setBrowserRequest] = useState<BrowserRequest | null>(
+    null,
+  );
+  const busy = !!snapshot && !terminal(snapshot);
+  const files =
+    snapshot?.kind === "upload" ? snapshot.files : (boot?.files ?? []);
+  const current = settings.servers.find((s) => s.id === selected);
+  const target = settings.servers.find((s) => s.id === serverId);
+  const refs = useRef({ busy, dirty });
+  refs.current = { busy, dirty };
+  const apply = useCallback(
+    (incoming: Snapshot) =>
+      setSnapshot((old) =>
+        old?.operationId === incoming.operationId &&
+        old.revision > incoming.revision
+          ? old
+          : incoming,
+      ),
+    [],
+  );
+  const refresh = useCallback(async () => {
+    if (refs.current.busy) return;
+    try {
+      const s = await api.settings();
+      setSettings(s);
+      setError(null);
+      setServerId((id) => (s.servers.some((x) => x.id === id) ? id : ""));
+    } catch (e) {
+      setError(api.fault(e));
+    }
+  }, []);
+  useEffect(() => {
+    let alive = true;
+    let offOperation = () => {};
+    let offClose = () => {};
+    let offExitError = () => {};
+    (async () => {
+      try {
+        const b = await api.bootstrap();
+        if (!alive) return;
+        setBoot(b);
+        setSettings(b.settings);
+        setBaseline(clone(b.settings));
+        setSelected(b.settings.servers[0]?.id ?? "");
+        setError(b.configError);
+        offOperation = EventsOn("remotesend:operation", (s: Snapshot) => {
+          if (alive) apply(s);
+        });
+        offClose = EventsOn("remotesend:close", () => {
+          if (refs.current.busy || refs.current.dirty) setCloseDialog(true);
+          else void api.exit().catch((e) => setError(api.fault(e)));
+        });
+        offExitError = EventsOn("remotesend:exit-error", (fault: Fault) => {
+          if (alive) setError(fault);
+        });
+      } catch (e) {
+        if (alive) setError(api.fault(e));
+      }
+    })();
+    return () => {
+      alive = false;
+      offOperation();
+      offClose();
+      offExitError();
+    };
+  }, [apply]);
+  useEffect(() => {
+    if (boot?.mode !== "send") return;
+    const onFocus = () => {
+      void refresh();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [boot?.mode, refresh]);
+  useEffect(() => {
+    if (boot) void api.dirty(dirty).catch((e) => setError(api.fault(e)));
+  }, [boot, dirty]);
+  useEffect(() => {
+    setSecretInput("");
+  }, [snapshot?.challenge?.id]);
+  useEffect(() => {
+    if (working || !error?.field) return;
+    const input =
+      document.querySelector<HTMLInputElement>('[aria-invalid="true"]') ??
+      (error.field.endsWith(".directories")
+        ? document.querySelector<HTMLInputElement>(".directory-list input")
+        : null);
+    input?.focus();
+  }, [error, selected, working]);
+  useEffect(() => {
+    setDetail((old) =>
+      old ? (files.find((f) => f.id === old.id) ?? old) : null,
+    );
+  }, [files]);
+  async function run(action: () => Promise<unknown>) {
+    setWorking(true);
+    setError(null);
+    try {
+      return await action();
+    } catch (e) {
+      const f = api.fault(e);
+      setError(f);
+      if (f.field) {
+        const id = f.field.split(".")[1];
+        if (settings.servers.some((s) => s.id === id)) setSelected(id);
+      }
+      return undefined;
+    } finally {
+      setWorking(false);
+    }
+  }
+  function edit(patch: Partial<Server>) {
+    if (!current) return;
+    setSettings((s) => ({
+      ...s,
+      servers: s.servers.map((x) =>
+        x.id === current.id ? { ...x, ...patch } : x,
+      ),
+    }));
+    setDirty(true);
+  }
+  function pickServer(id: string) {
+    setServerId(id);
+    const s = settings.servers.find((x) => x.id === id);
+    setDirectory(
+      s?.directories.find((d) => d.id === s.defaultDirectoryId)?.path ?? "",
+    );
+  }
+  async function save(): Promise<boolean> {
+    let saved = false;
+    await run(async () => {
+      const s = await api.save(settings, secrets);
+      setSettings(s);
+      setBaseline(clone(s));
+      setSecrets({});
+      setDirty(false);
+      saved = true;
+    });
+    return saved;
+  }
+  function discard() {
+    setSettings(clone(baseline));
+    setSecrets({});
+    setDirty(false);
+    setError(null);
+  }
+  function chooseObject(id: string) {
+    if (id === selected) return;
+    if (dirty) setSwitchTo(id);
+    else {
+      setSelected(id);
+      setError(null);
+    }
+  }
+  function openDirectoryPicker() {
+    if (!current || busy || working) return;
+    setError(null);
+    const secret =
+      secrets[current.id]?.operation === "set"
+        ? secrets[current.id].value
+        : null;
+    const opened = api.openBrowser(current, secret).then((s) => {
+      apply(s);
+      return s;
+    });
+    setBrowserRequest({
+      serverId: current.id,
+      serverName: current.name,
+      opened,
+    });
+  }
+  async function begin() {
+    await run(async () => {
+      const s = await api.start(
+        serverId,
+        directory,
+        boot!.files.map((f) => f.id),
+      );
+      apply(s);
+    });
+  }
+  async function answer(decision: string) {
+    if (!snapshot?.challenge) return;
+    await run(async () => {
+      await api.answer(snapshot, decision, secretInput);
+      setSecretInput("");
+    });
+  }
+  async function stop() {
+    if (snapshot) await run(() => api.cancel(snapshot.operationId));
+  }
+  const fieldError = (field: string) =>
+    error?.field === field || error?.field?.endsWith("." + field)
+      ? error.message
+      : undefined;
+  function textField(
+    field: "name" | "host" | "username" | "privateKeyPath",
+    label: string,
+    extra?: ReactNode,
+  ) {
+    return (
+      <label className="field">
+        {label}
+        <div className="input-action">
+          <input
+            value={current?.[field] ?? ""}
+            onChange={(e) => edit({ [field]: e.target.value })}
+            aria-invalid={!!fieldError(field)}
+          />
+          {extra}
+        </div>
+        {fieldError(field) && (
+          <small className="field-error">{fieldError(field)}</small>
+        )}
+      </label>
+    );
+  }
+  const challenge = snapshot?.challenge;
+  const activeChallenge =
+    challenge &&
+    challenge.id !== dismissedChallenge &&
+    !closeDialog &&
+    !detail &&
+    !cleanupDialog;
+  if (!boot)
+    return (
+      <main className="startup" aria-busy={!error}>
+        <h1>发送到远程服务器</h1>
+        {error ? (
+          <ErrorBox error={error} />
+        ) : (
+          <p className="muted">
+            <span className="spinner" />
+            正在读取配置
+          </p>
+        )}
+      </main>
+    );
+  return (
+    <main className={"app " + boot.mode}>
+      <header className="topbar">
+        <div>
+          <h1>{boot.mode === "send" ? "发送文件" : "服务器管理"}</h1>
+          <p className="context">
+            {boot.mode === "send"
+              ? files.length + " 个文件"
+              : current?.name || "服务器与常用目录"}
+          </p>
+        </div>
+        <span className="muted">
+          {boot.mode === "send" ? "SFTP" : "RemoteSend"}
+        </span>
+      </header>
+      {boot.mode === "send" ? (
+        <>
+          <section className="target-bar" aria-busy={working}>
+            <div className="target-grid">
+              <label className="field">
+                服务器
+                <select
+                  value={serverId}
+                  disabled={busy || working}
+                  onChange={(e) => pickServer(e.target.value)}
+                >
+                  <option value="">选择服务器</option>
+                  {settings.servers.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} · {s.username}@{s.host}:{s.port}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                常用目录
+                <select
+                  disabled={!target || busy || working}
+                  value={
+                    target?.directories.find((d) => d.path === directory)?.id ??
+                    ""
+                  }
+                  onChange={(e) =>
+                    setDirectory(
+                      target?.directories.find((d) => d.id === e.target.value)
+                        ?.path ?? "",
+                    )
+                  }
+                >
+                  <option value="">手动填写目录</option>
+                  {target?.directories.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <label className="field">
+              目标目录
+              <input
+                className="mono"
+                value={directory}
+                disabled={busy || working}
+                onChange={(e) => setDirectory(e.target.value)}
+                aria-invalid={error?.field === "remoteDirectory"}
+              />
+            </label>
+            {settings.servers.length === 0 && (
+              <div className="empty-inline">
+                <span>尚未配置服务器 · 添加后继续发送</span>
+                <button onClick={() => void run(api.manager)}>
+                  添加服务器
+                </button>
+              </div>
+            )}
+          </section>
+          <ErrorBox error={error ?? snapshot?.error ?? null} />
+          {!!snapshot?.cleanup.length && (
+            <div className="notice">
+              <span>{snapshot.cleanup.length} 处远程临时文件尚未确认清理</span>
+              <button
+                onClick={() => {
+                  setCleanupCopyError(null);
+                  setCleanupDialog(true);
+                }}
+              >
+                查看待清理位置
+              </button>
+            </div>
+          )}
+          {challenge && !activeChallenge && (
+            <div className="notice">
+              任务等待确认
+              <button onClick={() => setDismissedChallenge("")}>
+                继续处理
+              </button>
+            </div>
+          )}
+          <FileList files={files} onOpen={setDetail} />
+          <footer className="footer">
+            <div className="summary">
+              <span className={busy ? "spinner" : ""} />
+              <strong role="status">{stateText(snapshot)}</strong>
+              {snapshot && (
+                <span className="muted">
+                  {files.filter((f) => f.state === "success").length} 成功 ·{" "}
+                  {files.filter((f) => f.state === "failed").length} 失败 ·{" "}
+                  {files.filter((f) => f.state === "skipped").length} 跳过
+                </span>
+              )}
+            </div>
+            <div className="actions">
+              <button onClick={() => void run(api.manager)} disabled={working}>
+                管理服务器
+              </button>
+              <button
+                onClick={() => void refresh()}
+                disabled={busy || working}
+                title={busy ? "上传结束后可刷新配置" : "重新读取服务器配置"}
+              >
+                刷新配置
+              </button>
+              {busy ? (
+                <button
+                  className="danger"
+                  disabled={working || snapshot?.state === "cancelling"}
+                  onClick={() => void stop()}
+                >
+                  取消上传
+                </button>
+              ) : snapshot && terminal(snapshot) ? (
+                <>
+                  {files.some(
+                    (f) => f.state === "failed" || f.state === "not_sent",
+                  ) && (
+                    <button
+                      className="primary"
+                      disabled={working}
+                      onClick={() =>
+                        void run(async () => apply(await api.retry()))
+                      }
+                    >
+                      重试未成功文件
+                    </button>
+                  )}
+                  <button onClick={() => void run(api.exit)}>关闭窗口</button>
+                </>
+              ) : (
+                <button
+                  className="primary"
+                  disabled={!target || !directory || working}
+                  title={
+                    !target
+                      ? "请先选择服务器"
+                      : !directory
+                        ? "请填写目标目录"
+                        : undefined
+                  }
+                  onClick={() => void begin()}
+                >
+                  发送文件
+                </button>
+              )}
+            </div>
+          </footer>
+        </>
+      ) : (
+        <>
+          <div className="manager-body">
+            <aside className="sidebar">
+              <div className="sidebar-tools">
+                <input
+                  aria-label="搜索服务器"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="搜索服务器"
+                />
+                <button
+                  className="icon"
+                  aria-label="新增服务器"
+                  disabled={busy || working}
+                  onClick={() => {
+                    if (dirty) {
+                      setError({
+                        code: "UNSAVED",
+                        message: "请先保存或放弃当前修改，再新增服务器",
+                      });
+                      return;
+                    }
+                    const s = newServer();
+                    setSettings((v) => ({ ...v, servers: [...v.servers, s] }));
+                    setSelected(s.id);
+                    setDirty(true);
+                  }}
+                >
+                  ＋
+                </button>
+              </div>
+              <nav aria-label="服务器">
+                {settings.servers
+                  .filter((s) =>
+                    (s.name + s.host)
+                      .toLowerCase()
+                      .includes(query.toLowerCase()),
+                  )
+                  .map((s) => (
+                    <button
+                      className={
+                        "server-row " + (s.id === selected ? "selected" : "")
+                      }
+                      key={s.id}
+                      disabled={busy || working}
+                      aria-current={s.id === selected ? "true" : undefined}
+                      onClick={() => chooseObject(s.id)}
+                    >
+                      <strong>{s.name || "未命名服务器"}</strong>
+                      <small className="mono">
+                        {s.username ? s.username + "@" : ""}
+                        {s.host || "尚未填写地址"}
+                        {s.host ? ":" + s.port : ""}
+                      </small>
+                    </button>
+                  ))}
+              </nav>
+              <div className="sidebar-status">
+                {settings.servers.length} 台服务器 · 按需运行
+              </div>
+            </aside>
+            <section className="editor" aria-label="服务器配置">
+              <ErrorBox
+                error={
+                  [
+                    "name",
+                    "host",
+                    "port",
+                    "username",
+                    "privateKeyPath",
+                    "directories",
+                    "secret",
+                  ].some((field) => fieldError(field))
+                    ? null
+                    : error
+                }
+              />
+              {!current ? (
+                <div className="empty">
+                  <h2>尚未选择服务器</h2>
+                  <p>新增服务器，配置登录方式和常用目录。</p>
+                  <button
+                    className="primary"
+                    onClick={() => {
+                      const s = newServer();
+                      setSettings((v) => ({
+                        ...v,
+                        servers: [...v.servers, s],
+                      }));
+                      setSelected(s.id);
+                      setDirty(true);
+                    }}
+                  >
+                    新增服务器
+                  </button>
+                </div>
+              ) : (
+                <div className="form-scroll">
+                  <fieldset disabled={busy || working}>
+                    <section className="form-section">
+                      <h2>连接</h2>
+                      <div className="form-grid">
+                        {textField("name", "服务器名称")}
+                        {textField("host", "主机地址")}
+                        <label className="field">
+                          SSH 端口
+                          <input
+                            type="number"
+                            min={1}
+                            max={65535}
+                            value={current.port || ""}
+                            aria-invalid={!!fieldError("port")}
+                            onChange={(e) =>
+                              edit({ port: Number(e.target.value) })
+                            }
+                          />
+                          {fieldError("port") && (
+                            <small className="field-error">
+                              {fieldError("port")}
+                            </small>
+                          )}
+                        </label>
+                        {textField("username", "用户名")}
+                      </div>
+                    </section>
+                    <section className="form-section">
+                      <h2>认证</h2>
+                      <label className="field">
+                        认证方式
+                        <select
+                          value={current.authType}
+                          onChange={(e) => {
+                            edit({
+                              authType: e.target.value as Server["authType"],
+                              rememberSecret: false,
+                            });
+                            setSecrets((s) => ({
+                              ...s,
+                              [current.id]: { operation: "delete", value: "" },
+                            }));
+                          }}
+                        >
+                          <option value="privateKey">SSH 私钥</option>
+                          <option value="password">密码</option>
+                        </select>
+                      </label>
+                      {current.authType === "privateKey" &&
+                        textField(
+                          "privateKeyPath",
+                          "私钥文件",
+                          <button
+                            onClick={() =>
+                              void run(async () => {
+                                const p = await api.chooseKey();
+                                if (p) edit({ privateKeyPath: p });
+                              })
+                            }
+                          >
+                            选择文件
+                          </button>,
+                        )}
+                      <label className="field">
+                        {current.authType === "password" ? "密码" : "私钥口令"}
+                        <SecretField
+                          value={secrets[current.id]?.value ?? ""}
+                          onChange={(value) => {
+                            setSecrets((s) => ({
+                              ...s,
+                              [current.id]: {
+                                operation: value ? "set" : "keep",
+                                value,
+                              },
+                            }));
+                            setDirty(true);
+                          }}
+                          saved={!!current.hasSavedSecret}
+                          error={fieldError("secret")}
+                        />
+                      </label>
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          checked={current.rememberSecret}
+                          onChange={(e) =>
+                            edit({ rememberSecret: e.target.checked })
+                          }
+                        />
+                        保存到 Windows 凭据管理器
+                      </label>
+                      {current.hasSavedSecret && (
+                        <button
+                          className="text-button"
+                          onClick={() => {
+                            setSecrets((s) => ({
+                              ...s,
+                              [current.id]: { operation: "delete", value: "" },
+                            }));
+                            edit({ rememberSecret: false });
+                          }}
+                        >
+                          移除已保存凭据（保存后生效）
+                        </button>
+                      )}
+                    </section>
+                    <section className="form-section">
+                      <div className="section-heading">
+                        <h2>常用目录</h2>
+                        <button onClick={openDirectoryPicker}>
+                          浏览远程目录
+                        </button>
+                        <button
+                          onClick={() =>
+                            edit({
+                              directories: [
+                                ...current.directories,
+                                { id: crypto.randomUUID(), name: "", path: "" },
+                              ],
+                            })
+                          }
+                        >
+                          手动添加目录
+                        </button>
+                      </div>
+                      {current.directories.length === 0 ? (
+                        <p className="muted">
+                          未设置常用目录，发送时可手动填写。
+                        </p>
+                      ) : (
+                        <div className="directory-list">
+                          <label className="check">
+                            <input
+                              type="radio"
+                              name="default-directory"
+                              checked={current.defaultDirectoryId === null}
+                              onChange={() =>
+                                edit({ defaultDirectoryId: null })
+                              }
+                            />
+                            不设默认目录
+                          </label>
+                          {current.directories.map((d) => (
+                            <div className="directory-row" key={d.id}>
+                              <label className="field">
+                                名称
+                                <input
+                                  value={d.name}
+                                  onChange={(e) =>
+                                    edit({
+                                      directories: current.directories.map(
+                                        (x) =>
+                                          x.id === d.id
+                                            ? { ...x, name: e.target.value }
+                                            : x,
+                                      ),
+                                    })
+                                  }
+                                />
+                              </label>
+                              <label className="field grow">
+                                远程绝对路径
+                                <input
+                                  className="mono"
+                                  value={d.path}
+                                  onChange={(e) =>
+                                    edit({
+                                      directories: current.directories.map(
+                                        (x) =>
+                                          x.id === d.id
+                                            ? { ...x, path: e.target.value }
+                                            : x,
+                                      ),
+                                    })
+                                  }
+                                />
+                              </label>
+                              <label className="check default-choice">
+                                <input
+                                  type="radio"
+                                  name="default-directory"
+                                  checked={current.defaultDirectoryId === d.id}
+                                  onChange={() =>
+                                    edit({ defaultDirectoryId: d.id })
+                                  }
+                                />
+                                默认
+                              </label>
+                              <button
+                                className="icon"
+                                aria-label={"删除目录 " + d.name}
+                                onClick={() => setDeleteId(d.id)}
+                              >
+                                ×
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {fieldError("directories") && (
+                        <p className="field-error">
+                          {fieldError("directories")}
+                        </p>
+                      )}
+                    </section>
+                  </fieldset>
+                </div>
+              )}
+              <div className="editor-footer">
+                <div>
+                  <span role="status">
+                    {working
+                      ? "正在处理"
+                      : dirty
+                        ? "有未保存修改"
+                        : "配置已保存"}
+                  </span>
+                  {snapshot?.kind !== "upload" &&
+                    snapshot &&
+                    snapshot.serverId === selected && (
+                      <p className={snapshot.error ? "field-error" : "muted"}>
+                        {stateText(snapshot)}
+                      </p>
+                    )}
+                </div>
+                <div className="actions">
+                  {current && (
+                    <button
+                      className="danger-text"
+                      disabled={busy || working}
+                      onClick={() => setDeleteId(current.id)}
+                    >
+                      删除服务器
+                    </button>
+                  )}
+                  {dirty && (
+                    <button
+                      disabled={busy || working}
+                      onClick={() => {
+                        setSwitchTo(selected);
+                      }}
+                    >
+                      放弃修改
+                    </button>
+                  )}
+                  {current && (
+                    <button
+                      disabled={busy || working}
+                      onClick={() =>
+                        void run(async () =>
+                          apply(
+                            await api.test(
+                              current,
+                              secrets[current.id]?.operation === "set"
+                                ? secrets[current.id].value
+                                : null,
+                            ),
+                          ),
+                        )
+                      }
+                    >
+                      测试连接
+                    </button>
+                  )}
+                  {busy && snapshot && (
+                    <button disabled={working} onClick={() => void stop()}>
+                      取消操作
+                    </button>
+                  )}
+                  <button
+                    className="primary"
+                    disabled={!dirty || busy || working}
+                    title={
+                      !dirty
+                        ? "尚无修改"
+                        : busy
+                          ? "请先结束当前操作"
+                          : undefined
+                    }
+                    onClick={() => void save()}
+                  >
+                    保存配置
+                  </button>
+                </div>
+              </div>
+              {snapshot?.kind !== "upload" &&
+                snapshot?.error &&
+                snapshot.serverId === selected && (
+                  <div className="connection-result">
+                    <ErrorBox error={snapshot.error} />
+                    {snapshot.error.code === "HOST_KEY_CHANGED" &&
+                      snapshot.error.details && (
+                        <>
+                          <dl>
+                            <dt>原指纹</dt>
+                            <dd className="mono">
+                              {snapshot.error.details.oldFingerprint}
+                            </dd>
+                            <dt>新指纹</dt>
+                            <dd className="mono">
+                              {snapshot.error.details.newFingerprint}
+                            </dd>
+                          </dl>
+                          <button
+                            disabled={dirty || busy || working}
+                            title={dirty ? "请先保存连接配置" : undefined}
+                            onClick={() => setTrustDialog(true)}
+                          >
+                            核对并更新主机信任
+                          </button>
+                        </>
+                      )}
+                  </div>
+                )}
+              {challenge && !activeChallenge && (
+                <div className="notice">
+                  连接等待确认
+                  <button onClick={() => setDismissedChallenge("")}>
+                    继续处理
+                  </button>
+                </div>
+              )}
+            </section>
+          </div>
+        </>
+      )}
+      {browserRequest && (
+        <DirectoryPicker
+          request={browserRequest}
+          snapshot={snapshot}
+          onResumeChallenge={() => setDismissedChallenge("")}
+          onError={setError}
+          onDismiss={() => setBrowserRequest(null)}
+          onAdd={(directories) => {
+            const server = settings.servers.find(
+              (s) => s.id === browserRequest.serverId,
+            );
+            if (!server) {
+              setError({
+                code: "INVALID_INPUT",
+                message: "服务器配置已不存在，请重新选择",
+              });
+              return;
+            }
+            const additions = directories.filter(
+              (d) =>
+                !server.directories.some(
+                  (existing) => existing.path === d.path,
+                ),
+            );
+            if (additions.length) {
+              setSettings((s) => ({
+                ...s,
+                servers: s.servers.map((item) =>
+                  item.id === server.id
+                    ? {
+                        ...item,
+                        directories: [...item.directories, ...additions],
+                      }
+                    : item,
+                ),
+              }));
+              setDirty(true);
+            }
+          }}
+        />
+      )}
+      {cleanupDialog && snapshot && (
+        <Modal
+          title="尚未确认清理的远程位置"
+          onDismiss={() => setCleanupDialog(false)}
+        >
+          <dl className="details">
+            {snapshot.cleanup.map((artifact) => (
+              <div key={artifact.endpoint + "\n" + artifact.path}>
+                <dt>
+                  {artifact.serverName} · {artifact.endpoint}
+                </dt>
+                <dd className="mono">{artifact.path}</dd>
+              </div>
+            ))}
+          </dl>
+          <ErrorBox error={cleanupCopyError} />
+          <div className="dialog-actions">
+            <button
+              onClick={() => {
+                setCleanupCopyError(null);
+                void ClipboardSetText(
+                  snapshot.cleanup
+                    .map(
+                      (a) => a.serverName + " [" + a.endpoint + "] " + a.path,
+                    )
+                    .join("\n"),
+                )
+                  .then((ok) => {
+                    if (!ok)
+                      setCleanupCopyError({
+                        code: "CLIPBOARD_FAILED",
+                        message: "复制失败，请手动记录这些位置后重试",
+                      });
+                  })
+                  .catch((e) => setCleanupCopyError(api.fault(e)));
+              }}
+            >
+              复制全部位置
+            </button>
+            <button autoFocus onClick={() => setCleanupDialog(false)}>
+              关闭列表
+            </button>
+          </div>
+        </Modal>
+      )}
+      {detail && (
+        <Modal title={detail.name} onDismiss={() => setDetail(null)}>
+          <dl className="details">
+            <dt>本地位置</dt>
+            <dd className="mono">{detail.localPath}</dd>
+            <dt>状态</dt>
+            <dd>{labels[detail.state]}</dd>
+            {detail.remotePath && (
+              <>
+                <dt>远程位置</dt>
+                <dd className="mono">{detail.remotePath}</dd>
+              </>
+            )}
+            {detail.error && (
+              <>
+                <dt>失败原因</dt>
+                <dd className="field-error">{detail.error.message}</dd>
+              </>
+            )}
+            {detail.cleanupPath && (
+              <>
+                <dt>待清理位置</dt>
+                <dd className="mono">{detail.cleanupPath}</dd>
+              </>
+            )}
+          </dl>
+          <div className="dialog-actions">
+            {detail.cleanupPath && (
+              <button onClick={() => void ClipboardSetText(detail.cleanupPath)}>
+                复制待清理位置
+              </button>
+            )}
+            <button autoFocus onClick={() => setDetail(null)}>
+              关闭详情
+            </button>
+          </div>
+        </Modal>
+      )}
+      {activeChallenge && snapshot && (
+        <Modal
+          title={challenge.title}
+          onDismiss={() => setDismissedChallenge(challenge.id)}
+        >
+          <p>{challenge.message}</p>
+          <dl className="details">
+            {Object.entries(challenge.details).map(([key, value]) => (
+              <div key={key}>
+                <dt>
+                  {{
+                    host: "服务器",
+                    server: "服务器",
+                    algorithm: "算法",
+                    fingerprint: "SHA-256 指纹",
+                    remotePath: "远程文件",
+                    authType: "认证方式",
+                  }[key] ?? key}
+                </dt>
+                <dd className="mono">{value}</dd>
+              </div>
+            ))}
+          </dl>
+          {challenge.kind === "secret_input" && (
+            <label className="field">
+              本次认证信息
+              <SecretField value={secretInput} onChange={setSecretInput} />
+            </label>
+          )}
+          <ErrorBox error={error} />
+          <div className="dialog-actions">
+            {challenge.kind === "host_trust" ? (
+              <>
+                <button
+                  autoFocus
+                  disabled={working}
+                  onClick={() => void answer("reject")}
+                >
+                  拒绝连接
+                </button>
+                <button
+                  className="primary"
+                  disabled={working}
+                  onClick={() => void answer("accept")}
+                >
+                  信任此指纹
+                </button>
+              </>
+            ) : challenge.kind === "file_conflict" ? (
+              <>
+                <button
+                  autoFocus
+                  disabled={working}
+                  onClick={() => void answer("skip")}
+                >
+                  跳过文件
+                </button>
+                <button
+                  className="danger"
+                  disabled={working}
+                  onClick={() => void answer("overwrite")}
+                >
+                  覆盖文件
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  autoFocus
+                  disabled={working}
+                  onClick={() => void answer("cancel")}
+                >
+                  取消连接
+                </button>
+                <button
+                  className="primary"
+                  disabled={working || !secretInput}
+                  onClick={() => void answer("provide")}
+                >
+                  继续连接
+                </button>
+              </>
+            )}
+          </div>
+        </Modal>
+      )}
+      {closeDialog && (
+        <Modal
+          title={
+            busy
+              ? snapshot?.kind === "upload"
+                ? "取消上传并退出？"
+                : "取消连接操作并退出？"
+              : dirty
+                ? "保存配置后退出？"
+                : "关闭窗口？"
+          }
+          onDismiss={() => setCloseDialog(false)}
+        >
+          <p>
+            {busy
+              ? snapshot?.kind === "upload"
+                ? "已发送成功的文件保留，未完成文件将尝试清理。"
+                : dirty
+                  ? "连接操作将取消，未保存的配置会丢失。"
+                  : "本次连接操作将取消。"
+              : dirty
+                ? "当前配置有未保存修改。"
+                : "任务结果将在窗口关闭后不再保留。"}
+          </p>
+          <div className="dialog-actions">
+            <button autoFocus onClick={() => setCloseDialog(false)}>
+              继续{dirty && !busy ? "编辑" : "留在窗口"}
+            </button>
+            {dirty && !busy && (
+              <button
+                disabled={working}
+                onClick={async () => {
+                  if (await save()) await api.exit();
+                }}
+              >
+                保存并退出
+              </button>
+            )}
+            <button
+              className="danger"
+              disabled={working}
+              onClick={() => void run(api.exit)}
+            >
+              {busy
+                ? dirty
+                  ? "取消操作并放弃修改"
+                  : "取消任务并退出"
+                : dirty
+                  ? "放弃修改并退出"
+                  : "关闭窗口"}
+            </button>
+          </div>
+        </Modal>
+      )}
+      {switchTo !== null && (
+        <Modal title="保存当前修改？" onDismiss={() => setSwitchTo(null)}>
+          <p>切换或放弃前，选择如何处理未保存配置。</p>
+          <div className="dialog-actions">
+            <button autoFocus onClick={() => setSwitchTo(null)}>
+              继续编辑
+            </button>
+            <button
+              onClick={() => {
+                const id = switchTo;
+                discard();
+                setSelected(
+                  baseline.servers.some((s) => s.id === id)
+                    ? id
+                    : (baseline.servers[0]?.id ?? ""),
+                );
+                setSwitchTo(null);
+              }}
+            >
+              放弃修改
+            </button>
+            <button
+              className="primary"
+              disabled={working}
+              onClick={async () => {
+                if (await save()) {
+                  setSelected(switchTo);
+                  setSwitchTo(null);
+                }
+              }}
+            >
+              保存并切换
+            </button>
+          </div>
+        </Modal>
+      )}
+      {deleteId && current && (
+        <Modal
+          title={
+            deleteId === current.id ? "删除服务器配置？" : "删除常用目录？"
+          }
+          onDismiss={() => setDeleteId(null)}
+        >
+          <p>保存后移除此配置，不会删除远程文件。</p>
+          <div className="dialog-actions">
+            <button autoFocus onClick={() => setDeleteId(null)}>
+              保留配置
+            </button>
+            <button
+              className="danger"
+              onClick={() => {
+                if (deleteId === current.id) {
+                  setSettings((s) => ({
+                    ...s,
+                    servers: s.servers.filter((x) => x.id !== deleteId),
+                  }));
+                  setSecrets((s) => {
+                    const next = { ...s };
+                    delete next[deleteId];
+                    return next;
+                  });
+                  setSelected(
+                    settings.servers.find((s) => s.id !== deleteId)?.id ?? "",
+                  );
+                } else {
+                  edit({
+                    directories: current.directories.filter(
+                      (d) => d.id !== deleteId,
+                    ),
+                    defaultDirectoryId:
+                      current.defaultDirectoryId === deleteId
+                        ? null
+                        : current.defaultDirectoryId,
+                  });
+                }
+                setDirty(true);
+                setDeleteId(null);
+              }}
+            >
+              删除配置
+            </button>
+          </div>
+        </Modal>
+      )}
+      {trustDialog && snapshot?.error?.details && (
+        <Modal
+          title="替换已信任的主机指纹？"
+          onDismiss={() => setTrustDialog(false)}
+        >
+          <p>只有通过可信渠道确认服务器确实更换密钥后，才应更新。</p>
+          <dl className="details">
+            <dt>新指纹</dt>
+            <dd className="mono">{snapshot.error.details.newFingerprint}</dd>
+          </dl>
+          <div className="dialog-actions">
+            <button autoFocus onClick={() => setTrustDialog(false)}>
+              保留原信任
+            </button>
+            <button
+              className="danger"
+              disabled={working}
+              onClick={() =>
+                void run(async () => {
+                  const d = snapshot.error!.details!;
+                  apply(
+                    await api.trust(
+                      snapshot.serverId,
+                      d.oldFingerprint,
+                      d.newFingerprint,
+                    ),
+                  );
+                  setTrustDialog(false);
+                })
+              }
+            >
+              已核对，更新信任
+            </button>
+          </div>
+        </Modal>
+      )}
+    </main>
+  );
+}
+function SecretField({
+  value,
+  onChange,
+  saved = false,
+  error,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  saved?: boolean;
+  error?: string;
+}) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <>
+      <div className="input-action">
+        <input
+          type={visible ? "text" : "password"}
+          autoComplete="off"
+          value={value}
+          aria-invalid={!!error}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={
+            saved ? "已保存，留空保持不变" : "仅用于认证；未填写时连接会询问"
+          }
+        />
+        <button
+          type="button"
+          aria-pressed={visible}
+          onClick={() => setVisible((v) => !v)}
+        >
+          {visible ? "隐藏" : "显示"}
+        </button>
+      </div>
+      {error && <small className="field-error">{error}</small>}
+    </>
+  );
+}

@@ -11,6 +11,7 @@
 | `package:gist-sync` | [gist-sync.md](packages/gist-sync.md) | 配置集、加密快照、GitHub Gist 同步、冲突预检和恢复 |
 | `package:logcat` | [logcat.md](packages/logcat.md) | Android Logcat 采集、过滤、状态流、详情和导出 |
 | `package:smart-announce` | [smart-announce.md](packages/smart-announce.md) | Minimax TTS 播报生成、试听、循环播放和音频导出 |
+| `package:remotesend` | [remotesend.md](packages/remotesend.md) | Windows 11 新版菜单、按需双窗口、SFTP 文件发送与只读目录多选 |
 
 ## 运行拓扑
 
@@ -21,7 +22,8 @@ own-wails/
   ├─ GistSync/             -> 独立 Wails + Go + Vue 应用
   ├─ logcat/               -> 独立 Wails + Go + React 应用
   ├─ SmartAnnounce/        -> 独立 Wails + Go + Vue 应用
-  └─ LanSync/              -> 独立 Wails + Go + React 应用
+  ├─ LanSync/              -> 独立 Wails + Go + React 应用
+  └─ RemoteSend/           -> 独立 Wails + Go + React 应用与 C++ Shell 扩展
 ```
 
 根目录不提供共享 Wails 宿主。每个子项目分别嵌入自己的 `frontend/dist`，分别解析自己的 `wails.json`，并使用自己的 Go 模块和前端锁文件。
@@ -41,3 +43,4 @@ own-wails/
 - 修改 `GistSync/`：额外读取 [gist-sync.md](packages/gist-sync.md) 和 [gist-sync.md](../requirements/contexts/gist-sync.md)。
 - 修改 `logcat/`：额外读取 [logcat.md](packages/logcat.md) 和 [logcat.md](../requirements/contexts/logcat.md)。
 - 修改 `SmartAnnounce/`：额外读取 [smart-announce.md](packages/smart-announce.md) 和 [smart-announce.md](../requirements/contexts/smart-announce.md)。
+- 修改 `RemoteSend/`：额外读取 [remotesend.md](packages/remotesend.md)；其边界只属于本包，不套用 LanSync 的持续同步语义。

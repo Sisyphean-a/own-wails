@@ -1,0 +1,314 @@
+#include <aclapi.h>
+#include <algorithm>
+#include <atomic>
+#include <filesystem>
+#include <memory>
+#include <sddl.h>
+#include <shlobj.h>
+#include <shlwapi.h>
+#include <shobjidl.h>
+#include <string>
+#include <vector>
+#include <windows.h>
+#include <wrl.h>
+
+using namespace Microsoft::WRL;
+namespace {
+HINSTANCE instance{};
+std::atomic<long> objects{0};
+std::atomic<long> locks{0};
+const CLSID CommandID = {0x8a4c8442,
+                         0x356c,
+                         0x4ebb,
+                         {0xb8, 0x11, 0x21, 0x99, 0x44, 0x21, 0x04, 0x61}};
+struct Failure {
+  HRESULT hr;
+  std::wstring message;
+};
+void Check(bool ok, const wchar_t *message) {
+  if (!ok) {
+    DWORD err = GetLastError();
+    throw Failure{err ? HRESULT_FROM_WIN32(err) : E_FAIL, message};
+  }
+}
+void CheckHR(HRESULT hr, const wchar_t *message) {
+  if (FAILED(hr))
+    throw Failure{hr, message};
+}
+struct Handle {
+  HANDLE h{INVALID_HANDLE_VALUE};
+  explicit Handle(HANDLE value) : h(value) {}
+  ~Handle() {
+    if (h != INVALID_HANDLE_VALUE && h != nullptr)
+      CloseHandle(h);
+  }
+  Handle(const Handle &) = delete;
+  Handle &operator=(const Handle &) = delete;
+};
+struct FreeLocal {
+  void operator()(void *value) const {
+    if (value)
+      LocalFree(value);
+  }
+};
+std::wstring ModulePath() {
+  std::vector<wchar_t> buffer(32768);
+  DWORD n = GetModuleFileNameW(instance, buffer.data(),
+                               static_cast<DWORD>(buffer.size()));
+  Check(n > 0 && n < buffer.size(), L"无法取得右键扩展安装位置");
+  return {buffer.data(), n};
+}
+std::wstring UserSID() {
+  HANDLE raw{};
+  Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw),
+        L"无法读取当前用户");
+  Handle token(raw);
+  DWORD size{};
+  GetTokenInformation(token.h, TokenUser, nullptr, 0, &size);
+  std::vector<BYTE> data(size);
+  Check(GetTokenInformation(token.h, TokenUser, data.data(), size, &size),
+        L"无法读取当前用户标识");
+  LPWSTR text{};
+  Check(ConvertSidToStringSidW(
+            reinterpret_cast<TOKEN_USER *>(data.data())->User.Sid, &text),
+        L"无法转换用户标识");
+  std::unique_ptr<void, FreeLocal> memory(text);
+  return text;
+}
+void PrivateDirectory(const std::wstring &path) {
+  if (!CreateDirectoryW(path.c_str(), nullptr))
+    Check(GetLastError() == ERROR_ALREADY_EXISTS, L"无法创建应用请求目录");
+  DWORD attr = GetFileAttributesW(path.c_str());
+  Check(attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) &&
+            !(attr & FILE_ATTRIBUTE_REPARSE_POINT),
+        L"请求目录不能是链接或非目录对象");
+  std::wstring sddl = L"D:P(A;OICI;FA;;;" + UserSID() + L")";
+  PSECURITY_DESCRIPTOR descriptor{};
+  Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr),
+        L"无法建立用户私有权限");
+  std::unique_ptr<void, FreeLocal> memory(descriptor);
+  PACL acl{};
+  BOOL present{}, defaulted{};
+  Check(GetSecurityDescriptorDacl(descriptor, &present, &acl, &defaulted),
+        L"无法读取私有权限");
+  DWORD err = SetNamedSecurityInfoW(
+      const_cast<wchar_t *>(path.c_str()), SE_FILE_OBJECT,
+      DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr,
+      nullptr, acl, nullptr);
+  if (err != ERROR_SUCCESS)
+    throw Failure{HRESULT_FROM_WIN32(err), L"无法保护请求目录"};
+}
+std::string JsonString(const std::wstring &value) {
+  int length = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(),
+                                   static_cast<int>(value.size()), nullptr, 0,
+                                   nullptr, nullptr);
+  Check(length > 0, L"文件路径包含无法表示的字符");
+  std::string utf8(length, '\0');
+  Check(WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(),
+                            static_cast<int>(value.size()), utf8.data(), length,
+                            nullptr, nullptr) > 0,
+        L"无法转换文件路径");
+  std::string out = "\"";
+  constexpr char hex[] = "0123456789abcdef";
+  for (unsigned char c : utf8) {
+    if (c == '"' || c == '\\') {
+      out += '\\';
+      out += static_cast<char>(c);
+    } else if (c < 0x20) {
+      out += "\\u00";
+      out += hex[c >> 4];
+      out += hex[c & 15];
+    } else {
+      out += static_cast<char>(c);
+    }
+  }
+  return out + "\"";
+}
+void Send(IShellItemArray *items) {
+  if (!items)
+    throw Failure{E_INVALIDARG, L"没有选中的文件"};
+  DWORD count{};
+  CheckHR(items->GetCount(&count), L"无法读取所选文件");
+  if (!count)
+    throw Failure{E_INVALIDARG, L"没有选中的文件"};
+  GUID id{};
+  CheckHR(CoCreateGuid(&id), L"无法创建任务编号");
+  wchar_t guid[40]{};
+  StringFromGUID2(id, guid, 40);
+  std::wstring requestID(guid + 1, 36);
+  std::transform(requestID.begin(), requestID.end(), requestID.begin(),
+                 [](wchar_t c) { return static_cast<wchar_t>(towlower(c)); });
+  std::string body =
+      "{\"version\":1,\"requestId\":" + JsonString(requestID) + ",\"files\":[";
+  for (DWORD i = 0; i < count; ++i) {
+    ComPtr<IShellItem> item;
+    CheckHR(items->GetItemAt(i, &item), L"无法读取所选项目");
+    PWSTR raw{};
+    CheckHR(item->GetDisplayName(SIGDN_FILESYSPATH, &raw),
+            L"选择包含非文件系统项目，请只选择本地文件");
+    std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> name(raw,
+                                                            &CoTaskMemFree);
+    if (i)
+      body += ",";
+    body += JsonString(raw);
+  }
+  body += "]}";
+  PWSTR rawRoot{};
+  CheckHR(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr,
+                               &rawRoot),
+          L"无法定位本机应用数据");
+  std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> rootMemory(rawRoot,
+                                                                &CoTaskMemFree);
+  std::wstring root = std::wstring(rawRoot) + L"\\RemoteSend";
+  PrivateDirectory(root);
+  std::wstring directory = root + L"\\requests";
+  PrivateDirectory(directory);
+  std::wstring temporary = directory + L"\\" + requestID + L".tmp";
+  std::wstring request = directory + L"\\" + requestID + L".json";
+  bool launched = false;
+  try {
+    {
+      Handle file(CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr,
+                              CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr));
+      Check(file.h != INVALID_HANDLE_VALUE, L"无法写入任务清单");
+      size_t offset{};
+      while (offset < body.size()) {
+        DWORD written{};
+        DWORD size = static_cast<DWORD>(
+            (std::min)(body.size() - offset, static_cast<size_t>(MAXDWORD)));
+        Check(
+            WriteFile(file.h, body.data() + offset, size, &written, nullptr) &&
+                written > 0,
+            L"任务清单写入失败");
+        offset += written;
+      }
+      Check(FlushFileBuffers(file.h), L"任务清单保存失败");
+    }
+    Check(
+        MoveFileExW(temporary.c_str(), request.c_str(), MOVEFILE_WRITE_THROUGH),
+        L"任务清单提交失败");
+    std::wstring install =
+        std::filesystem::path(ModulePath()).parent_path().wstring();
+    std::wstring executable = install + L"\\RemoteSend.exe";
+    std::wstring command =
+        L"\"" + executable + L"\" --send --request \"" + request + L"\"";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    Check(CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr,
+                         FALSE, 0, nullptr, install.c_str(), &startup,
+                         &process),
+          L"发送窗口启动失败，请检查应用安装");
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    launched = true;
+  } catch (...) {
+    DeleteFileW(temporary.c_str());
+    if (!launched)
+      DeleteFileW(request.c_str());
+    throw;
+  }
+}
+class Command final
+    : public RuntimeClass<RuntimeClassFlags<ClassicCom>, IExplorerCommand> {
+public:
+  Command() { ++objects; }
+  ~Command() { --objects; }
+  IFACEMETHODIMP GetTitle(IShellItemArray *, LPWSTR *output) override {
+    return SHStrDupW(L"发送到远程服务器", output);
+  }
+  IFACEMETHODIMP GetIcon(IShellItemArray *, LPWSTR *output) override {
+    try {
+      auto p =
+          std::filesystem::path(ModulePath()).parent_path() / L"RemoteSend.exe";
+      return SHStrDupW((p.wstring() + L",0").c_str(), output);
+    } catch (...) {
+      return E_FAIL;
+    }
+  }
+  IFACEMETHODIMP GetToolTip(IShellItemArray *, LPWSTR *output) override {
+    return SHStrDupW(L"选择服务器并通过 SFTP 发送文件", output);
+  }
+  IFACEMETHODIMP GetCanonicalName(GUID *output) override {
+    if (!output)
+      return E_POINTER;
+    *output = CommandID;
+    return S_OK;
+  }
+  IFACEMETHODIMP GetState(IShellItemArray *items, BOOL,
+                          EXPCMDSTATE *output) override {
+    if (!output)
+      return E_POINTER;
+    DWORD count{};
+    *output = items && SUCCEEDED(items->GetCount(&count)) && count ? ECS_ENABLED
+                                                                   : ECS_HIDDEN;
+    return S_OK;
+  }
+  IFACEMETHODIMP Invoke(IShellItemArray *items, IBindCtx *) override {
+    try {
+      Send(items);
+      return S_OK;
+    } catch (const Failure &e) {
+      MessageBoxW(nullptr, e.message.c_str(), L"发送到远程服务器",
+                  MB_OK | MB_ICONERROR);
+      return e.hr;
+    } catch (...) {
+      MessageBoxW(nullptr, L"无法建立发送任务，请检查安装和文件选择",
+                  L"发送到远程服务器", MB_OK | MB_ICONERROR);
+      return E_FAIL;
+    }
+  }
+  IFACEMETHODIMP GetFlags(EXPCMDFLAGS *output) override {
+    if (!output)
+      return E_POINTER;
+    *output = ECF_DEFAULT;
+    return S_OK;
+  }
+  IFACEMETHODIMP EnumSubCommands(IEnumExplorerCommand **output) override {
+    if (output)
+      *output = nullptr;
+    return E_NOTIMPL;
+  }
+};
+class Factory final
+    : public RuntimeClass<RuntimeClassFlags<ClassicCom>, IClassFactory> {
+public:
+  Factory() { ++objects; }
+  ~Factory() { --objects; }
+  IFACEMETHODIMP CreateInstance(IUnknown *outer, REFIID iid,
+                                void **output) override {
+    if (!output)
+      return E_POINTER;
+    *output = nullptr;
+    if (outer)
+      return CLASS_E_NOAGGREGATION;
+    auto command = Make<Command>();
+    return command ? command.CopyTo(iid, output) : E_OUTOFMEMORY;
+  }
+  IFACEMETHODIMP LockServer(BOOL lock) override {
+    if (lock)
+      ++locks;
+    else
+      --locks;
+    return S_OK;
+  }
+};
+} // namespace
+BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID) {
+  if (reason == DLL_PROCESS_ATTACH) {
+    instance = module;
+    DisableThreadLibraryCalls(module);
+  }
+  return TRUE;
+}
+STDAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **value) {
+  if (!value)
+    return E_POINTER;
+  *value = nullptr;
+  if (clsid != CommandID)
+    return CLASS_E_CLASSNOTAVAILABLE;
+  auto factory = Make<Factory>();
+  return factory ? factory.CopyTo(iid, value) : E_OUTOFMEMORY;
+}
+STDAPI DllCanUnloadNow() { return objects == 0 && locks == 0 ? S_OK : S_FALSE; }

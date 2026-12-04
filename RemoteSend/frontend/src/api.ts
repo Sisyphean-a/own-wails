@@ -1,0 +1,193 @@
+import * as go from "../wailsjs/go/main/App";
+import { remotesend as models } from "../wailsjs/go/models";
+export interface Fault {
+  code: string;
+  message: string;
+  field?: string;
+  remotePath?: string;
+  details?: Record<string, string>;
+}
+export interface Directory {
+  id: string;
+  name: string;
+  path: string;
+}
+export interface Server {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  authType: "password" | "privateKey";
+  privateKeyPath: string;
+  rememberSecret: boolean;
+  directories: Directory[];
+  defaultDirectoryId: string | null;
+  hasSavedSecret?: boolean;
+}
+export interface Settings {
+  schemaVersion: number;
+  servers: Server[];
+}
+export interface FileItem {
+  id: string;
+  localPath: string;
+  name: string;
+  sizeBytes: string | null;
+  state: string;
+  bytesSent: string;
+  remotePath: string;
+  error: Fault | null;
+  cleanupPath: string;
+}
+export interface Challenge {
+  id: string;
+  kind: string;
+  title: string;
+  message: string;
+  details: Record<string, string>;
+}
+export interface CleanupArtifact {
+  serverName: string;
+  endpoint: string;
+  path: string;
+}
+export interface Snapshot {
+  operationId: string;
+  kind: string;
+  revision: number;
+  state: string;
+  serverId: string;
+  serverName: string;
+  remoteDirectory: string;
+  files: FileItem[];
+  challenge: Challenge | null;
+  browser: BrowserLocation | null;
+  cleanup: CleanupArtifact[];
+  error: Fault | null;
+}
+export interface BrowserLocation {
+  path: string;
+  home: string;
+  parent: string;
+}
+export interface RemoteDirectory {
+  name: string;
+  path: string;
+  isLink: boolean;
+}
+export interface DirectoryPage extends BrowserLocation {
+  entries: RemoteDirectory[];
+}
+export interface Bootstrap {
+  mode: "manage" | "send";
+  files: FileItem[];
+  settings: Settings;
+  configError: Fault | null;
+}
+export interface SecretChange {
+  operation: "keep" | "set" | "delete";
+  value: string;
+}
+async function unwrap<T>(promise: Promise<models.Result>): Promise<T> {
+  const result = await promise;
+  if (!result.ok) throw result.error;
+  return result.data as T;
+}
+export async function bootstrap() {
+  return unwrap<Bootstrap>(go.GetBootstrap());
+}
+export async function settings() {
+  return unwrap<Settings>(go.GetSettings());
+}
+export async function save(s: Settings, secrets: Record<string, SecretChange>) {
+  return unwrap<Settings>(
+    go.SaveSettings(new models.SaveInput({ settings: s, secrets })),
+  );
+}
+export async function start(
+  serverId: string,
+  remoteDirectory: string,
+  fileIds: string[],
+) {
+  return unwrap<Snapshot>(
+    go.StartTask(new models.StartInput({ serverId, remoteDirectory, fileIds })),
+  );
+}
+export async function retry() {
+  return unwrap<Snapshot>(go.RetryFailed());
+}
+export async function test(server: Server, secret: string | null) {
+  return unwrap<Snapshot>(
+    go.TestConnection(new models.TestInput({ server, secret })),
+  );
+}
+export async function trust(
+  serverId: string,
+  oldFingerprint: string,
+  newFingerprint: string,
+) {
+  return unwrap<Snapshot>(
+    go.UpdateHostTrust(
+      new models.TrustUpdate({ serverId, oldFingerprint, newFingerprint }),
+    ),
+  );
+}
+export async function answer(s: Snapshot, decision: string, secret = "") {
+  return unwrap<void>(
+    go.ResolveChallenge(
+      new models.Answer({
+        operationId: s.operationId,
+        challengeId: s.challenge!.id,
+        decision,
+        secret,
+      }),
+    ),
+  );
+}
+export async function cancel(id: string) {
+  return unwrap<void>(go.CancelOperation(id));
+}
+export async function manager() {
+  return unwrap<void>(go.OpenManager());
+}
+export async function openBrowser(server: Server, secret: string | null) {
+  return unwrap<Snapshot>(
+    go.OpenDirectoryBrowser(new models.TestInput({ server, secret })),
+  );
+}
+export async function readDirectory(operationId: string, path: string) {
+  return unwrap<DirectoryPage>(
+    go.ReadRemoteDirectory(new models.BrowserReadInput({ operationId, path })),
+  );
+}
+export async function resolveDirectories(operationId: string, paths: string[]) {
+  return unwrap<Directory[]>(
+    go.ResolveRemoteDirectories(
+      new models.BrowserSelectionInput({ operationId, paths }),
+    ),
+  );
+}
+export async function closeBrowser(operationId: string) {
+  return unwrap<void>(go.CloseDirectoryBrowser(operationId));
+}
+export async function chooseKey() {
+  return unwrap<string>(go.SelectPrivateKey());
+}
+export async function exit() {
+  return unwrap<void>(go.Exit());
+}
+export async function dirty(value: boolean) {
+  return go.SetDirty(value);
+}
+export function fault(e: unknown): Fault {
+  return e && typeof e === "object" && "message" in e
+    ? (e as Fault)
+    : {
+        code: "BRIDGE_FAILED",
+        message:
+          typeof e === "string"
+            ? e
+            : "桌面连接不可用，请通过 RemoteSend 应用打开",
+      };
+}

@@ -1,0 +1,4 @@
+LIBRARY RemoteSendShell
+EXPORTS
+ DllGetClassObject PRIVATE
+ DllCanUnloadNow PRIVATE

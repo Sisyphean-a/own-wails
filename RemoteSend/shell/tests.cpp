@@ -1,0 +1,144 @@
+#include <filesystem>
+#include <iostream>
+#include <shlobj.h>
+#include <shlwapi.h>
+#include <shobjidl.h>
+#include <stdexcept>
+#include <string>
+#include <windows.h>
+#include <wrl.h>
+#include <xmllite.h>
+using Microsoft::WRL::ComPtr;
+void CheckAt(HRESULT hr, int line) {
+  if (FAILED(hr))
+    throw std::runtime_error(
+        "COM operation failed at line " + std::to_string(line) +
+        ": HRESULT=" + std::to_string(static_cast<unsigned long>(hr)));
+}
+#define Check(hr) CheckAt((hr), __LINE__)
+struct Library {
+  HMODULE value;
+  ~Library() {
+    if (value)
+      FreeLibrary(value);
+  }
+};
+struct COM {
+  COM() { Check(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)); }
+  ~COM() { CoUninitialize(); }
+};
+std::wstring Attribute(IXmlReader *reader, const wchar_t *name) {
+  Check(reader->MoveToAttributeByName(name, nullptr));
+  const wchar_t *value{};
+  UINT size{};
+  Check(reader->GetValue(&value, &size));
+  std::wstring result(value, size);
+  Check(reader->MoveToElement());
+  return result;
+}
+int wmain(int argc, wchar_t **argv) {
+  try {
+    if (argc != 3)
+      throw std::runtime_error("DLL and manifest paths required");
+    COM com;
+    ComPtr<IStream> stream;
+    Check(SHCreateStreamOnFileEx(argv[2], STGM_READ | STGM_SHARE_DENY_WRITE,
+                                 FILE_ATTRIBUTE_NORMAL, FALSE, nullptr,
+                                 &stream));
+    ComPtr<IXmlReader> reader;
+    Check(CreateXmlReader(IID_PPV_ARGS(&reader), nullptr));
+    Check(reader->SetProperty(XmlReaderProperty_DtdProcessing,
+                              DtdProcessing_Prohibit));
+    Check(reader->SetInput(stream.Get()));
+    CLSID classID{}, verbID{};
+    bool hasClass = false, hasVerb = false;
+    XmlNodeType type{};
+    while (reader->Read(&type) == S_OK) {
+      if (type != XmlNodeType_Element)
+        continue;
+      const wchar_t *name{};
+      Check(reader->GetLocalName(&name, nullptr));
+      if (std::wstring(name) == L"Class") {
+        auto id = Attribute(reader.Get(), L"Id");
+        // Rule: manifest 的 GUID 不带括号，COM 字符串解析需要括号。
+        Check(CLSIDFromString((L"{" + id + L"}").c_str(), &classID));
+        hasClass = true;
+      }
+      if (std::wstring(name) == L"Verb") {
+        auto id = Attribute(reader.Get(), L"Clsid");
+        Check(CLSIDFromString((L"{" + id + L"}").c_str(), &verbID));
+        hasVerb = true;
+      }
+    }
+    if (!hasClass || !hasVerb || classID != verbID)
+      throw std::runtime_error("manifest COM/verb CLSIDs differ");
+    Library library{LoadLibraryExW(argv[1], nullptr,
+                                   LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
+                                       LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)};
+    if (!library.value)
+      throw std::runtime_error("DLL load failed");
+    using GetClass = HRESULT(WINAPI *)(REFCLSID, REFIID, void **);
+    using CanUnload = HRESULT(WINAPI *)();
+    auto getClass = reinterpret_cast<GetClass>(
+        GetProcAddress(library.value, "DllGetClassObject"));
+    auto canUnload = reinterpret_cast<CanUnload>(
+        GetProcAddress(library.value, "DllCanUnloadNow"));
+    if (!getClass || !canUnload || canUnload() != S_OK)
+      throw std::runtime_error("invalid COM exports");
+    {
+      ComPtr<IClassFactory> factory;
+      Check(getClass(classID, IID_PPV_ARGS(&factory)));
+      ComPtr<IExplorerCommand> command;
+      Check(factory->CreateInstance(nullptr, IID_PPV_ARGS(&command)));
+      CLSID canonical{};
+      Check(command->GetCanonicalName(&canonical));
+      if (canonical != verbID)
+        throw std::runtime_error("canonical CLSID differs");
+      if (canUnload() != S_FALSE)
+        throw std::runtime_error("live COM object can be unloaded");
+      PWSTR title{};
+      Check(command->GetTitle(nullptr, &title));
+      bool nonempty = title && *title;
+      CoTaskMemFree(title);
+      if (!nonempty)
+        throw std::runtime_error("missing menu title");
+      EXPCMDSTATE state{};
+      Check(command->GetState(nullptr, FALSE, &state));
+      if (state != ECS_HIDDEN)
+        throw std::runtime_error("empty selection enabled");
+      PIDLIST_ABSOLUTE first{}, second{};
+      auto firstPath = std::filesystem::path(argv[1])
+                           .lexically_normal()
+                           .make_preferred()
+                           .wstring();
+      auto secondPath = std::filesystem::path(argv[2])
+                            .lexically_normal()
+                            .make_preferred()
+                            .wstring();
+      Check(SHParseDisplayName(firstPath.c_str(), nullptr, &first, 0, nullptr));
+      Check(
+          SHParseDisplayName(secondPath.c_str(), nullptr, &second, 0, nullptr));
+      PCIDLIST_ABSOLUTE selected[] = {first, second};
+      ComPtr<IShellItemArray> items;
+      auto hr = SHCreateShellItemArrayFromIDLists(2, selected, &items);
+      CoTaskMemFree(first);
+      CoTaskMemFree(second);
+      Check(hr);
+      Check(command->GetState(items.Get(), FALSE, &state));
+      if (state != ECS_ENABLED)
+        throw std::runtime_error("multi selection disabled");
+      EXPCMDFLAGS flags{};
+      Check(command->GetFlags(&flags));
+      if (flags & ECF_HASSUBCOMMANDS)
+        throw std::runtime_error("unexpected submenu");
+    }
+    if (canUnload() != S_OK)
+      throw std::runtime_error("COM objects not released");
+    std::cout
+        << "COM ABI, manifest identity, multi-selection and release: PASS\n";
+    return 0;
+  } catch (const std::exception &e) {
+    std::cerr << e.what() << "\n";
+    return 1;
+  }
+}

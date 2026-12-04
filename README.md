@@ -1,6 +1,6 @@
 # own-wails
 
-这是一个包含六个独立 Wails 桌面应用的单仓库。每个子目录都是一个完整项目，拥有自己的 Go 模块、Wails 配置、前端工程、测试和构建产物。
+这是一个包含七个独立 Wails 桌面应用的单仓库。每个子目录都是一个完整项目，拥有自己的 Go 模块、Wails 配置、前端工程、测试和构建产物。
 
 ## 子项目
 
@@ -12,6 +12,7 @@
 | `GistSync/` | Go + Wails + Vue | 加密同步本地配置文件到 GitHub Gist |
 | `logcat/` | Go + Wails + React | Android Logcat 实时查看、过滤、详情和导出 |
 | `SmartAnnounce/` | Go + Wails + Vue | 基于 Minimax TTS 的超市播报生成和音频导出 |
+| [`RemoteSend/`](RemoteSend/README.md) | Go + Wails + React + C++ | Windows 11 新版右键 SFTP 文件发送、远程常用目录多选（需签名安装） |
 
 各应用保持独立构建，不共享根级前端依赖，也不把 Wails 入口合并成一个程序。
 
@@ -28,6 +29,8 @@ wails build -clean
 ```
 
 `RepoMirror`、`LanSync`、`GistSync`、`logcat` 和 `SmartAnnounce` 使用相同的 Go、前端和 Wails 检查流程。`GistSync` 的前端构建会额外执行 `vue-tsc`；`logcat` 运行桌面功能还需要本机 `adb`；`SmartAnnounce` 运行生成语音功能需要 `MINIMAX_API_KEY`。
+
+`RemoteSend` 还包含原生 Shell 扩展和稀疏 MSIX 身份包，使用其 [Windows 构建说明](RemoteSend/README.md#构建-windows-产物)。应用构建成功不代表新版菜单已完成签名安装。
 
 ## 仓库边界
 

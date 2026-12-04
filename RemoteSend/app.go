@@ -1,0 +1,222 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+
+	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	core "github.com/xiakn/remotesend/internal/remotesend"
+)
+
+type Bootstrap struct {
+	Mode        string        `json:"mode"`
+	Files       []core.File   `json:"files"`
+	Settings    core.Settings `json:"settings"`
+	ConfigError *core.Fault   `json:"configError"`
+}
+type App struct {
+	ctx          context.Context
+	mu           sync.Mutex
+	launch       core.Launch
+	store        *core.Store
+	engine       *core.Engine
+	dirty        bool
+	closing      bool
+	allowClose   bool
+	lastServerID string
+}
+
+func newApp(root string, launch core.Launch) *App {
+	a := &App{launch: launch, store: core.NewStore(root, core.WindowsVault{})}
+	a.engine = core.NewEngine(a.store, func(s core.Snapshot) {
+		if a.ctx != nil {
+			wruntime.EventsEmit(a.ctx, "remotesend:operation", s)
+		}
+	})
+	return a
+}
+func (a *App) startup(ctx context.Context) { a.ctx = ctx }
+func (a *App) shutdown(_ context.Context)  { a.engine.CancelWait() }
+func (a *App) beforeClose(_ context.Context) bool {
+	a.mu.Lock()
+	allow, dirty := a.allowClose, a.dirty
+	a.mu.Unlock()
+	if allow {
+		return false
+	}
+	if a.launch.Mode == "manage" || dirty || a.engine.Busy() {
+		wruntime.EventsEmit(a.ctx, "remotesend:close")
+		return true
+	}
+	a.Exit()
+	return true
+}
+func (a *App) GetBootstrap() core.Result {
+	settings, err := a.store.Read()
+	if err != nil {
+		settings = core.Settings{SchemaVersion: 1, Servers: []core.Server{}}
+	}
+	return core.Success(Bootstrap{Mode: a.launch.Mode, Files: a.launch.Files, Settings: settings, ConfigError: core.AsFault(err)})
+}
+func (a *App) GetSettings() core.Result { s, err := a.store.Read(); return core.ResultOf(s, err) }
+func (a *App) SaveSettings(input core.SaveInput) core.Result {
+	if a.launch.Mode != "manage" {
+		return core.ResultOf(nil, core.Failure("INVALID_INPUT", "请在管理窗口编辑服务器"))
+	}
+	settings, err := a.store.Save(input)
+	if err == nil {
+		a.mu.Lock()
+		a.dirty = false
+		a.mu.Unlock()
+	}
+	return core.ResultOf(settings, err)
+}
+func (a *App) SetDirty(dirty bool) { a.mu.Lock(); a.dirty = dirty; a.mu.Unlock() }
+func (a *App) StartTask(input core.StartInput) core.Result {
+	if a.launch.Mode != "send" {
+		return core.ResultOf(nil, core.Failure("INVALID_INPUT", "请从资源管理器右键发起发送"))
+	}
+	server, err := a.store.Find(input.ServerID)
+	if err != nil {
+		return core.ResultOf(nil, err)
+	}
+	source := map[string]core.File{}
+	for _, f := range a.launch.Files {
+		source[f.ID] = f
+	}
+	files := []core.File{}
+	seen := map[string]bool{}
+	for _, id := range input.FileIDs {
+		f, ok := source[id]
+		if !ok || seen[id] {
+			return core.ResultOf(nil, core.Failure("INVALID_INPUT", "文件选择不属于本次任务或包含重复项"))
+		}
+		seen[id] = true
+		files = append(files, f)
+	}
+	snapshot, err := a.engine.Start(server, input.RemoteDirectory, files)
+	if err == nil {
+		a.mu.Lock()
+		a.lastServerID = server.ID
+		a.mu.Unlock()
+	}
+	return core.ResultOf(snapshot, err)
+}
+func (a *App) RetryFailed() core.Result {
+	a.mu.Lock()
+	id := a.lastServerID
+	a.mu.Unlock()
+	server, err := a.store.Find(id)
+	if err != nil {
+		return core.ResultOf(nil, err)
+	}
+	snapshot, err := a.engine.Retry(server)
+	return core.ResultOf(snapshot, err)
+}
+func (a *App) TestConnection(input core.TestInput) core.Result {
+	if a.launch.Mode != "manage" {
+		return core.ResultOf(nil, core.Failure("INVALID_INPUT", "请在管理窗口测试连接"))
+	}
+	snapshot, err := a.engine.Test(input)
+	return core.ResultOf(snapshot, err)
+}
+func (a *App) OpenDirectoryBrowser(input core.TestInput) core.Result {
+	if a.launch.Mode != "manage" {
+		return core.ResultOf(nil, core.Failure("INVALID_INPUT", "请在管理窗口浏览远程目录"))
+	}
+	s, err := a.engine.OpenBrowser(input)
+	return core.ResultOf(s, err)
+}
+func (a *App) ReadRemoteDirectory(input core.BrowserReadInput) core.Result {
+	if a.launch.Mode != "manage" {
+		return core.ResultOf(nil, core.Failure("INVALID_INPUT", "请在管理窗口浏览远程目录"))
+	}
+	page, err := a.engine.ReadDirectory(input)
+	return core.ResultOf(page, err)
+}
+func (a *App) ResolveRemoteDirectories(input core.BrowserSelectionInput) core.Result {
+	if a.launch.Mode != "manage" {
+		return core.ResultOf(nil, core.Failure("INVALID_INPUT", "请在管理窗口选择远程目录"))
+	}
+	directories, err := a.engine.ResolveDirectories(input)
+	return core.ResultOf(directories, err)
+}
+func (a *App) CloseDirectoryBrowser(id string) core.Result {
+	if a.launch.Mode != "manage" {
+		return core.ResultOf(nil, core.Failure("INVALID_INPUT", "请在管理窗口关闭目录选择器"))
+	}
+	return core.ResultOf(nil, a.engine.CloseBrowser(id))
+}
+func (a *App) UpdateHostTrust(input core.TrustUpdate) core.Result {
+	if a.launch.Mode != "manage" {
+		return core.ResultOf(nil, core.Failure("INVALID_INPUT", "请在管理窗口核对主机信任"))
+	}
+	server, err := a.store.Find(input.ServerID)
+	if err != nil {
+		return core.ResultOf(nil, err)
+	}
+	snapshot, err := a.engine.Update(server, input)
+	return core.ResultOf(snapshot, err)
+}
+func (a *App) GetOperationSnapshot(id string) core.Result {
+	s, err := a.engine.Snapshot(id)
+	return core.ResultOf(s, err)
+}
+func (a *App) ResolveChallenge(input core.Answer) core.Result {
+	return core.ResultOf(nil, a.engine.Resolve(input))
+}
+func (a *App) CancelOperation(id string) core.Result { return core.ResultOf(nil, a.engine.Cancel(id)) }
+func (a *App) OpenManager() core.Result {
+	p, err := os.Executable()
+	if err != nil {
+		return core.ResultOf(nil, err)
+	}
+	cmd := exec.Command(p, "--manage")
+	if err = cmd.Start(); err != nil {
+		return core.ResultOf(nil, fmt.Errorf("管理窗口启动失败：%w", err))
+	}
+	go cmd.Wait()
+	return core.Success(nil)
+}
+func (a *App) SelectPrivateKey() core.Result {
+	p, err := wruntime.OpenFileDialog(a.ctx, wruntime.OpenDialogOptions{Title: "选择 SSH 私钥文件"})
+	return core.ResultOf(p, err)
+}
+func (a *App) Exit() core.Result {
+	a.mu.Lock()
+	if a.closing {
+		a.mu.Unlock()
+		return core.Success(nil)
+	}
+	a.closing = true
+	a.mu.Unlock()
+	go func() {
+		a.engine.CancelWait()
+		snapshot, err := a.engine.Snapshot("")
+		if err == nil {
+			paths := []string{}
+			for _, artifact := range snapshot.Cleanup {
+				paths = append(paths, artifact.ServerName+" ["+artifact.Endpoint+"] "+artifact.Path)
+			}
+			if len(paths) > 0 {
+				_, dialogErr := wruntime.MessageDialog(a.ctx, wruntime.MessageDialogOptions{Type: wruntime.WarningDialog, Title: "远程临时文件未清理", Message: "以下位置尚未确认清理，可按 Ctrl+C 复制此提示：\n" + strings.Join(paths, "\n")})
+				if dialogErr != nil {
+					a.mu.Lock()
+					a.closing = false
+					a.mu.Unlock()
+					wruntime.EventsEmit(a.ctx, "remotesend:exit-error", core.Failure("CLEANUP_FAILED", "无法显示退出提醒，请先查看待清理位置列表，再重试关闭"))
+					return
+				}
+			}
+		}
+		a.mu.Lock()
+		a.allowClose = true
+		a.mu.Unlock()
+		wruntime.Quit(a.ctx)
+	}()
+	return core.Success(nil)
+}
