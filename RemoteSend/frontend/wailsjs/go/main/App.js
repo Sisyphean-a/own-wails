@@ -14,6 +14,10 @@ export function CloseDirectoryBrowser(arg1) {
   return window['go']['main']['App']['CloseDirectoryBrowser'](arg1);
 }
 
+export function DiscoverPrivateKeys() {
+  return window['go']['main']['App']['DiscoverPrivateKeys']();
+}
+
 export function Exit() {
   return window['go']['main']['App']['Exit']();
 }
@@ -44,6 +48,10 @@ export function OpenManager() {
 
 export function ReadRemoteDirectory(arg1) {
   return window['go']['main']['App']['ReadRemoteDirectory'](arg1);
+}
+
+export function RememberSendTarget(arg1) {
+  return window['go']['main']['App']['RememberSendTarget'](arg1);
 }
 
 export function ResolveChallenge(arg1) {

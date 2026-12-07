@@ -247,6 +247,20 @@ export namespace remotesend {
 		}
 	}
 	
+	export class SendTarget {
+	    serverId: string;
+	    remoteDirectory: string;
+
+	    static createFrom(source: any = {}) {
+	        return new SendTarget(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.serverId = source["serverId"];
+	        this.remoteDirectory = source["remoteDirectory"];
+	    }
+	}
 	
 	
 	export class StartInput {

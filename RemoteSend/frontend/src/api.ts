@@ -79,11 +79,26 @@ export interface RemoteDirectory {
 export interface DirectoryPage extends BrowserLocation {
   entries: RemoteDirectory[];
 }
+export interface SendSelection {
+  schemaVersion: number;
+  lastServerId: string;
+  directories: Record<string, string>;
+}
+export async function rememberTarget(
+  serverId: string,
+  remoteDirectory: string,
+) {
+  return unwrap<void>(
+    go.RememberSendTarget(new models.SendTarget({ serverId, remoteDirectory })),
+  );
+}
 export interface Bootstrap {
   mode: "manage" | "send";
   files: FileItem[];
   settings: Settings;
   configError: Fault | null;
+  sendSelection: SendSelection;
+  selectionError: Fault | null;
 }
 export interface SecretChange {
   operation: "keep" | "set" | "delete";
@@ -186,6 +201,9 @@ export async function integrationStatus() {
 }
 export async function changeIntegration(action: "Install" | "Remove") {
   return unwrap<void>(go.ChangeIntegration(action));
+}
+export async function discoverKeys() {
+  return unwrap<string[]>(go.DiscoverPrivateKeys());
 }
 export async function chooseKey() {
   return unwrap<string>(go.SelectPrivateKey());

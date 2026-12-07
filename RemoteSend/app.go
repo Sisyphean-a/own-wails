@@ -14,31 +14,36 @@ import (
 )
 
 type Bootstrap struct {
-	Mode        string        `json:"mode"`
-	Files       []core.File   `json:"files"`
-	Settings    core.Settings `json:"settings"`
-	ConfigError *core.Fault   `json:"configError"`
+	Mode           string             `json:"mode"`
+	Files          []core.File        `json:"files"`
+	Settings       core.Settings      `json:"settings"`
+	ConfigError    *core.Fault        `json:"configError"`
+	SendSelection  core.SendSelection `json:"sendSelection"`
+	SelectionError *core.Fault        `json:"selectionError"`
 }
 type App struct {
-	ctx          context.Context
-	mu           sync.Mutex
-	launch       core.Launch
-	store        *core.Store
-	engine       *core.Engine
-	integration  *integration.Service
-	dirty        bool
-	closing      bool
-	allowClose   bool
-	lastServerID string
+	ctx           context.Context
+	mu            sync.Mutex
+	launch        core.Launch
+	store         *core.Store
+	engine        *core.Engine
+	browserEngine *core.Engine
+	integration   *integration.Service
+	dirty         bool
+	closing       bool
+	allowClose    bool
+	lastServerID  string
 }
 
 func newApp(root string, launch core.Launch) *App {
 	a := &App{launch: launch, store: core.NewStore(root, core.WindowsVault{})}
-	a.engine = core.NewEngine(a.store, func(s core.Snapshot) {
+	emit := func(s core.Snapshot) {
 		if a.ctx != nil {
 			wruntime.EventsEmit(a.ctx, "remotesend:operation", s)
 		}
-	})
+	}
+	a.engine = core.NewEngine(a.store, emit)
+	a.browserEngine = core.NewEngine(a.store, emit)
 	a.integration = integration.New(root, func(status integration.Status) {
 		if a.ctx != nil {
 			wruntime.EventsEmit(a.ctx, "remotesend:integration", status)
@@ -47,10 +52,21 @@ func newApp(root string, launch core.Launch) *App {
 	return a
 }
 func (a *App) startup(ctx context.Context) { a.ctx = ctx }
-func (a *App) shutdown(_ context.Context)  { a.engine.CancelWait(); a.integration.Wait() }
+func (a *App) shutdown(_ context.Context) {
+	a.engine.CancelWait()
+	a.browserEngine.CancelWait()
+	a.integration.Wait()
+}
+func (a *App) busy() bool { return a.engine.Busy() || a.browserEngine.Busy() }
+func (a *App) operationEngine(id string) *core.Engine {
+	if _, err := a.browserEngine.Snapshot(id); id != "" && err == nil {
+		return a.browserEngine
+	}
+	return a.engine
+}
 func (a *App) beforeClose(_ context.Context) bool {
 	a.mu.Lock()
-	allow, dirty := a.allowClose, a.dirty
+	allow := a.allowClose
 	a.mu.Unlock()
 	if allow {
 		return false
@@ -59,11 +75,7 @@ func (a *App) beforeClose(_ context.Context) bool {
 		wruntime.EventsEmit(a.ctx, "remotesend:exit-error", core.Failure("INTEGRATION_BUSY", "菜单集成正在处理，请等待完成后再关闭窗口"))
 		return true
 	}
-	if a.launch.Mode == "manage" || dirty || a.engine.Busy() {
-		wruntime.EventsEmit(a.ctx, "remotesend:close")
-		return true
-	}
-	a.Exit()
+	wruntime.EventsEmit(a.ctx, "remotesend:close")
 	return true
 }
 func (a *App) GetBootstrap() core.Result {
@@ -71,7 +83,8 @@ func (a *App) GetBootstrap() core.Result {
 	if err != nil {
 		settings = core.Settings{SchemaVersion: 1, Servers: []core.Server{}}
 	}
-	return core.Success(Bootstrap{Mode: a.launch.Mode, Files: a.launch.Files, Settings: settings, ConfigError: core.AsFault(err)})
+	selection, selectionErr := a.store.ReadSendSelection()
+	return core.Success(Bootstrap{Mode: a.launch.Mode, Files: a.launch.Files, Settings: settings, ConfigError: core.AsFault(err), SendSelection: selection, SelectionError: core.AsFault(selectionErr)})
 }
 func (a *App) GetIntegrationStatus() core.Result {
 	if a.launch.Mode != "manage" {
@@ -86,7 +99,7 @@ func (a *App) ChangeIntegration(action string) core.Result {
 	if a.launch.Mode != "manage" || a.closing {
 		return core.ResultOf(nil, core.Failure("INVALID_INPUT", "请在管理窗口处理菜单集成"))
 	}
-	if a.engine.Busy() {
+	if a.busy() {
 		return core.ResultOf(nil, core.Failure("TASK_BUSY", "请先结束当前连接或浏览操作"))
 	}
 	return core.ResultOf(nil, a.integration.Start(action))
@@ -105,7 +118,18 @@ func (a *App) SaveSettings(input core.SaveInput) core.Result {
 	return core.ResultOf(settings, err)
 }
 func (a *App) SetDirty(dirty bool) { a.mu.Lock(); a.dirty = dirty; a.mu.Unlock() }
+func (a *App) RememberSendTarget(input core.SendTarget) core.Result {
+	if a.launch.Mode != "send" {
+		return core.ResultOf(nil, core.Failure("INVALID_INPUT", "请在发送窗口选择发送位置"))
+	}
+	return core.ResultOf(nil, a.store.RememberSendTarget(input))
+}
 func (a *App) StartTask(input core.StartInput) core.Result {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.browserEngine.Busy() {
+		return core.ResultOf(nil, core.Failure("TASK_BUSY", "请先关闭远程目录选择器"))
+	}
 	if a.launch.Mode != "send" {
 		return core.ResultOf(nil, core.Failure("INVALID_INPUT", "请从资源管理器右键发起发送"))
 	}
@@ -129,16 +153,17 @@ func (a *App) StartTask(input core.StartInput) core.Result {
 	}
 	snapshot, err := a.engine.Start(server, input.RemoteDirectory, files)
 	if err == nil {
-		a.mu.Lock()
 		a.lastServerID = server.ID
-		a.mu.Unlock()
 	}
 	return core.ResultOf(snapshot, err)
 }
 func (a *App) RetryFailed() core.Result {
 	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.browserEngine.Busy() {
+		return core.ResultOf(nil, core.Failure("TASK_BUSY", "请先关闭远程目录选择器"))
+	}
 	id := a.lastServerID
-	a.mu.Unlock()
 	server, err := a.store.Find(id)
 	if err != nil {
 		return core.ResultOf(nil, err)
@@ -147,6 +172,11 @@ func (a *App) RetryFailed() core.Result {
 	return core.ResultOf(snapshot, err)
 }
 func (a *App) TestConnection(input core.TestInput) core.Result {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.browserEngine.Busy() {
+		return core.ResultOf(nil, core.Failure("TASK_BUSY", "请先关闭远程目录选择器"))
+	}
 	if a.launch.Mode != "manage" {
 		return core.ResultOf(nil, core.Failure("INVALID_INPUT", "请在管理窗口测试连接"))
 	}
@@ -154,33 +184,39 @@ func (a *App) TestConnection(input core.TestInput) core.Result {
 	return core.ResultOf(snapshot, err)
 }
 func (a *App) OpenDirectoryBrowser(input core.TestInput) core.Result {
-	if a.launch.Mode != "manage" {
-		return core.ResultOf(nil, core.Failure("INVALID_INPUT", "请在管理窗口浏览远程目录"))
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closing || a.engine.Busy() {
+		return core.ResultOf(nil, core.Failure("TASK_BUSY", "请先结束当前操作"))
 	}
-	s, err := a.engine.OpenBrowser(input)
+	if a.launch.Mode == "send" {
+		// Rule: 发送窗口只能使用已保存的服务器和凭据，不能让页面提交的连接字段替换真实目标。
+		server, err := a.store.Find(input.Server.ID)
+		if err != nil {
+			return core.ResultOf(nil, err)
+		}
+		input = core.TestInput{Server: server}
+	}
+	s, err := a.browserEngine.OpenBrowser(input)
 	return core.ResultOf(s, err)
 }
 func (a *App) ReadRemoteDirectory(input core.BrowserReadInput) core.Result {
-	if a.launch.Mode != "manage" {
-		return core.ResultOf(nil, core.Failure("INVALID_INPUT", "请在管理窗口浏览远程目录"))
-	}
-	page, err := a.engine.ReadDirectory(input)
+	page, err := a.browserEngine.ReadDirectory(input)
 	return core.ResultOf(page, err)
 }
 func (a *App) ResolveRemoteDirectories(input core.BrowserSelectionInput) core.Result {
-	if a.launch.Mode != "manage" {
-		return core.ResultOf(nil, core.Failure("INVALID_INPUT", "请在管理窗口选择远程目录"))
-	}
-	directories, err := a.engine.ResolveDirectories(input)
+	directories, err := a.browserEngine.ResolveDirectories(input)
 	return core.ResultOf(directories, err)
 }
 func (a *App) CloseDirectoryBrowser(id string) core.Result {
-	if a.launch.Mode != "manage" {
-		return core.ResultOf(nil, core.Failure("INVALID_INPUT", "请在管理窗口关闭目录选择器"))
-	}
-	return core.ResultOf(nil, a.engine.CloseBrowser(id))
+	return core.ResultOf(nil, a.browserEngine.CloseBrowser(id))
 }
 func (a *App) UpdateHostTrust(input core.TrustUpdate) core.Result {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.browserEngine.Busy() {
+		return core.ResultOf(nil, core.Failure("TASK_BUSY", "请先关闭远程目录选择器"))
+	}
 	if a.launch.Mode != "manage" {
 		return core.ResultOf(nil, core.Failure("INVALID_INPUT", "请在管理窗口核对主机信任"))
 	}
@@ -192,13 +228,15 @@ func (a *App) UpdateHostTrust(input core.TrustUpdate) core.Result {
 	return core.ResultOf(snapshot, err)
 }
 func (a *App) GetOperationSnapshot(id string) core.Result {
-	s, err := a.engine.Snapshot(id)
+	s, err := a.operationEngine(id).Snapshot(id)
 	return core.ResultOf(s, err)
 }
 func (a *App) ResolveChallenge(input core.Answer) core.Result {
-	return core.ResultOf(nil, a.engine.Resolve(input))
+	return core.ResultOf(nil, a.operationEngine(input.OperationID).Resolve(input))
 }
-func (a *App) CancelOperation(id string) core.Result { return core.ResultOf(nil, a.engine.Cancel(id)) }
+func (a *App) CancelOperation(id string) core.Result {
+	return core.ResultOf(nil, a.operationEngine(id).Cancel(id))
+}
 func (a *App) OpenManager() core.Result {
 	p, err := os.Executable()
 	if err != nil {
@@ -210,6 +248,17 @@ func (a *App) OpenManager() core.Result {
 	}
 	go cmd.Wait()
 	return core.Success(nil)
+}
+func (a *App) DiscoverPrivateKeys() core.Result {
+	if a.launch.Mode != "manage" {
+		return core.ResultOf(nil, core.Failure("INVALID_INPUT", "请在管理窗口选择本机私钥"))
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return core.ResultOf(nil, err)
+	}
+	paths, err := core.DiscoverPrivateKeys(home)
+	return core.ResultOf(paths, err)
 }
 func (a *App) SelectPrivateKey() core.Result {
 	p, err := wruntime.OpenFileDialog(a.ctx, wruntime.OpenDialogOptions{Title: "选择 SSH 私钥文件"})
@@ -229,6 +278,7 @@ func (a *App) Exit() core.Result {
 	a.mu.Unlock()
 	go func() {
 		a.engine.CancelWait()
+		a.browserEngine.CancelWait()
 		a.integration.Wait()
 		snapshot, err := a.engine.Snapshot("")
 		if err == nil {

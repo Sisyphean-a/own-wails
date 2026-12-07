@@ -6,10 +6,12 @@ import { Modal } from "./Modal";
 export interface BrowserRequest {
   serverId: string;
   serverName: string;
+  initialPath?: string;
   opened: Promise<Snapshot>;
 }
 export function DirectoryPicker({
   request,
+  mode = "multiple",
   snapshot,
   onAdd,
   onDismiss,
@@ -17,6 +19,7 @@ export function DirectoryPicker({
   onResumeChallenge,
 }: {
   request: BrowserRequest;
+  mode?: "single" | "multiple";
   snapshot: Snapshot | null;
   onAdd: (directories: Directory[]) => void;
   onDismiss: () => void;
@@ -111,10 +114,11 @@ export function DirectoryPicker({
   useEffect(() => {
     if (ready && own?.browser && !initialized.current) {
       initialized.current = true;
-      setJump(own.browser.path);
-      void navigate(own.browser.path);
+      const initial = request.initialPath || own.browser.path;
+      setJump(initial);
+      void navigate(initial);
     }
-  }, [ready, own?.browser, navigate]);
+  }, [ready, own?.browser, navigate, request.initialPath]);
   useEffect(() => {
     const element = list.current;
     if (!element) return;
@@ -166,7 +170,7 @@ export function DirectoryPicker({
     try {
       const directories = await api.resolveDirectories(
         operationId,
-        basket.map((d) => d.path),
+        mode === "single" ? [current] : basket.map((d) => d.path),
       );
       await closeConnection();
       if (alive.current) {
@@ -189,7 +193,10 @@ export function DirectoryPicker({
     : entries.length;
   return (
     <Modal
-      title={"选择常用目录 · " + (request.serverName || "当前服务器")}
+      title={
+        (mode === "single" ? "选择目标目录 · " : "选择常用目录 · ") +
+        (request.serverName || "当前服务器")
+      }
       onDismiss={() => void dismiss()}
       className="directory-picker"
     >
@@ -254,7 +261,7 @@ export function DirectoryPicker({
         aria-label="远程目录"
         aria-busy={pending || (!ready && !visibleError)}
       >
-        {page && (
+        {page && mode === "multiple" && (
           <label className="check browse-current">
             <input
               type="checkbox"
@@ -277,17 +284,20 @@ export function DirectoryPicker({
           {virtual && <div style={{ height: start * 40 }} />}
           {entries.slice(start, end).map((entry) => (
             <div className="browse-row" key={entry.path}>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  aria-label={"选择目录 " + entry.name}
-                  disabled={!ready || pending || closing}
-                  checked={basket.some(
-                    (d) => d.path === (resolvedPaths[entry.path] ?? entry.path),
-                  )}
-                  onChange={() => void toggle(entry.path)}
-                />
-              </label>
+              {mode === "multiple" && (
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    aria-label={"选择目录 " + entry.name}
+                    disabled={!ready || pending || closing}
+                    checked={basket.some(
+                      (d) =>
+                        d.path === (resolvedPaths[entry.path] ?? entry.path),
+                    )}
+                    onChange={() => void toggle(entry.path)}
+                  />
+                </label>
+              )}
               <button
                 className="browse-open"
                 title={entry.path}
@@ -334,40 +344,44 @@ export function DirectoryPicker({
           </div>
         )}
       </section>
-      <section className="browse-selection" aria-label="已选目录">
-        <div className="section-heading">
-          <h3>已选 {basket.length} 个目录</h3>
-        </div>
-        {basket.length === 0 ? (
-          <p className="muted">勾选目录后可跨层级继续选择。</p>
-        ) : (
-          <div className="browse-basket">
-            {basket.map((d) => (
-              <div key={d.path}>
-                <span className="mono" title={d.path}>
-                  {d.path}
-                </span>
-                <button
-                  className="icon"
-                  aria-label={"移除选择 " + d.path}
-                  disabled={pending || closing}
-                  onClick={() =>
-                    setBasket((old) => old.filter((x) => x.path !== d.path))
-                  }
-                >
-                  ×
-                </button>
-              </div>
-            ))}
+      {mode === "multiple" && (
+        <section className="browse-selection" aria-label="已选目录">
+          <div className="section-heading">
+            <h3>已选 {basket.length} 个目录</h3>
           </div>
-        )}
-      </section>
+          {basket.length === 0 ? (
+            <p className="muted">勾选目录后可跨层级继续选择。</p>
+          ) : (
+            <div className="browse-basket">
+              {basket.map((d) => (
+                <div key={d.path}>
+                  <span className="mono" title={d.path}>
+                    {d.path}
+                  </span>
+                  <button
+                    className="icon"
+                    aria-label={"移除选择 " + d.path}
+                    disabled={pending || closing}
+                    onClick={() =>
+                      setBasket((old) => old.filter((x) => x.path !== d.path))
+                    }
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
       <div className="dialog-actions">
         <span className="muted" role="status">
           {closing
             ? "正在关闭连接"
             : ready
-              ? "只读浏览 · 添加后仍需保存配置"
+              ? mode === "single"
+                ? "只读浏览 · 选择后用于本次发送"
+                : "只读浏览 · 添加后仍需保存配置"
               : own?.state === "failed"
                 ? "连接已结束"
                 : own?.state === "cancelled"
@@ -379,11 +393,20 @@ export function DirectoryPicker({
         </button>
         <button
           className="primary"
-          disabled={!ready || pending || closing || basket.length === 0}
-          title={basket.length === 0 ? "请先选择目录" : undefined}
+          disabled={
+            !ready ||
+            pending ||
+            closing ||
+            (mode === "single" ? !page : basket.length === 0)
+          }
+          title={
+            mode === "multiple" && basket.length === 0
+              ? "请先选择目录"
+              : undefined
+          }
           onClick={() => void add()}
         >
-          添加选中目录
+          {mode === "single" ? "使用当前目录" : "添加选中目录"}
         </button>
       </div>
     </Modal>

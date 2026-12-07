@@ -8,6 +8,7 @@ import {
 import { EventsOn, ClipboardSetText } from "../wailsjs/runtime/runtime";
 import * as api from "./api";
 import { Modal } from "./Modal";
+import { PrivateKeyField } from "./PrivateKeyField";
 import { IntegrationPanel } from "./IntegrationPanel";
 import { DirectoryPicker, type BrowserRequest } from "./DirectoryPicker";
 import type {
@@ -136,6 +137,13 @@ function FileList({
     </section>
   );
 }
+function directoryFor(server: Server, selection: api.SendSelection) {
+  return (
+    selection.directories[server.id] ??
+    server.directories.find((d) => d.id === server.defaultDirectoryId)?.path ??
+    ""
+  );
+}
 const newServer = (): Server => ({
   id: crypto.randomUUID(),
   name: "",
@@ -158,7 +166,17 @@ export default function App() {
     schemaVersion: 1,
     servers: [],
   });
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [operationSnapshot, setOperationSnapshot] = useState<Snapshot | null>(
+    null,
+  );
+  const [browserSnapshot, setBrowserSnapshot] = useState<Snapshot | null>(null);
+  const [selectionError, setSelectionError] = useState<Fault | null>(null);
+  const remembered = useRef<api.SendSelection>({
+    schemaVersion: 1,
+    lastServerId: "",
+    directories: {},
+  });
+  const selectionQueue = useRef<Promise<void>>(Promise.resolve());
   const [error, setError] = useState<Fault | null>(null);
   const [working, setWorking] = useState(false);
   const [selected, setSelected] = useState("");
@@ -179,20 +197,25 @@ export default function App() {
   const [browserRequest, setBrowserRequest] = useState<BrowserRequest | null>(
     null,
   );
-  const busy = !!snapshot && !terminal(snapshot);
+  const snapshot = browserRequest ? browserSnapshot : operationSnapshot;
+  const busy =
+    !!browserRequest || (!!operationSnapshot && !terminal(operationSnapshot));
   const files =
-    snapshot?.kind === "upload" ? snapshot.files : (boot?.files ?? []);
+    operationSnapshot?.kind === "upload"
+      ? operationSnapshot.files
+      : (boot?.files ?? []);
   const current = settings.servers.find((s) => s.id === selected);
   const target = settings.servers.find((s) => s.id === serverId);
-  const refs = useRef({ busy, dirty });
-  refs.current = { busy, dirty };
+  const refs = useRef({ busy, dirty, serverId, directory });
+  refs.current = { busy, dirty, serverId, directory };
   const apply = useCallback(
     (incoming: Snapshot) =>
-      setSnapshot((old) =>
-        old?.operationId === incoming.operationId &&
-        old.revision > incoming.revision
-          ? old
-          : incoming,
+      (incoming.kind === "browse" ? setBrowserSnapshot : setOperationSnapshot)(
+        (old) =>
+          old?.operationId === incoming.operationId &&
+          old.revision > incoming.revision
+            ? old
+            : incoming,
       ),
     [],
   );
@@ -202,7 +225,10 @@ export default function App() {
       const s = await api.settings();
       setSettings(s);
       setError(null);
-      setServerId((id) => (s.servers.some((x) => x.id === id) ? id : ""));
+      if (!s.servers.some((x) => x.id === refs.current.serverId)) {
+        setServerId("");
+        setDirectory("");
+      }
     } catch (e) {
       setError(api.fault(e));
     }
@@ -220,13 +246,25 @@ export default function App() {
         setSettings(b.settings);
         setBaseline(clone(b.settings));
         setSelected(b.settings.servers[0]?.id ?? "");
+        remembered.current = b.sendSelection;
+        setSelectionError(b.selectionError);
+        const previous = b.settings.servers.find(
+          (s) => s.id === b.sendSelection.lastServerId,
+        );
+        if (b.mode === "send" && previous) {
+          setServerId(previous.id);
+          setDirectory(directoryFor(previous, b.sendSelection));
+        }
         setError(b.configError);
         offOperation = EventsOn("remotesend:operation", (s: Snapshot) => {
           if (alive) apply(s);
         });
         offClose = EventsOn("remotesend:close", () => {
           if (refs.current.busy || refs.current.dirty) setCloseDialog(true);
-          else void api.exit().catch((e) => setError(api.fault(e)));
+          else
+            void rememberTarget(refs.current.serverId, refs.current.directory)
+              .then(() => api.exit())
+              .catch((e) => setError(api.fault(e)));
         });
         offExitError = EventsOn("remotesend:exit-error", (fault: Fault) => {
           if (alive) setError(fault);
@@ -297,12 +335,29 @@ export default function App() {
     }));
     setDirty(true);
   }
+  function rememberTarget(id: string, path: string) {
+    if (!id) return selectionQueue.current;
+    remembered.current = {
+      ...remembered.current,
+      lastServerId: id,
+      directories: { ...remembered.current.directories, [id]: path },
+    };
+    selectionQueue.current = selectionQueue.current
+      .then(() => api.rememberTarget(id, path))
+      .then(() => setSelectionError(null))
+      .catch((e) => setSelectionError(api.fault(e)));
+    return selectionQueue.current;
+  }
+  function chooseDirectory(path: string) {
+    setDirectory(path);
+    void rememberTarget(serverId, path);
+  }
   function pickServer(id: string) {
     setServerId(id);
     const s = settings.servers.find((x) => x.id === id);
-    setDirectory(
-      s?.directories.find((d) => d.id === s.defaultDirectoryId)?.path ?? "",
-    );
+    const path = s ? directoryFor(s, remembered.current) : "";
+    setDirectory(path);
+    void rememberTarget(id, path);
   }
   async function save(): Promise<boolean> {
     let saved = false;
@@ -330,8 +385,24 @@ export default function App() {
       setError(null);
     }
   }
+  function openSendDirectoryPicker() {
+    if (!target || busy || working) return;
+    setError(null);
+    setBrowserSnapshot(null);
+    const opened = api.openBrowser(target, null).then((s) => {
+      apply(s);
+      return s;
+    });
+    setBrowserRequest({
+      serverId: target.id,
+      serverName: target.name,
+      initialPath: directory,
+      opened,
+    });
+  }
   function openDirectoryPicker() {
     if (!current || busy || working) return;
+    setBrowserSnapshot(null);
     setError(null);
     const secret =
       secrets[current.id]?.operation === "set"
@@ -349,6 +420,7 @@ export default function App() {
   }
   async function begin() {
     await run(async () => {
+      await rememberTarget(serverId, directory);
       const s = await api.start(
         serverId,
         directory,
@@ -372,7 +444,7 @@ export default function App() {
       ? error.message
       : undefined;
   function textField(
-    field: "name" | "host" | "username" | "privateKeyPath",
+    field: "name" | "host" | "username",
     label: string,
     extra?: ReactNode,
   ) {
@@ -460,13 +532,13 @@ export default function App() {
                     ""
                   }
                   onChange={(e) =>
-                    setDirectory(
+                    chooseDirectory(
                       target?.directories.find((d) => d.id === e.target.value)
                         ?.path ?? "",
                     )
                   }
                 >
-                  <option value="">手动填写目录</option>
+                  <option value="">手动输入或浏览目录</option>
                   {target?.directories.map((d) => (
                     <option key={d.id} value={d.id}>
                       {d.name}
@@ -475,16 +547,28 @@ export default function App() {
                 </select>
               </label>
             </div>
-            <label className="field">
-              目标目录
-              <input
-                className="mono"
-                value={directory}
-                disabled={busy || working}
-                onChange={(e) => setDirectory(e.target.value)}
-                aria-invalid={error?.field === "remoteDirectory"}
-              />
-            </label>
+            <div className="field">
+              <label htmlFor="send-directory">目标目录</label>
+              <div className="input-action">
+                <input
+                  id="send-directory"
+                  className="mono"
+                  value={directory}
+                  disabled={busy || working}
+                  onChange={(e) => setDirectory(e.target.value)}
+                  onBlur={() => {
+                    if (serverId) void rememberTarget(serverId, directory);
+                  }}
+                  aria-invalid={error?.field === "remoteDirectory"}
+                />
+                <button
+                  disabled={!target || busy || working}
+                  onClick={openSendDirectoryPicker}
+                >
+                  浏览远程目录
+                </button>
+              </div>
+            </div>
             {settings.servers.length === 0 && (
               <div className="empty-inline">
                 <span>尚未配置服务器 · 添加后继续发送</span>
@@ -495,6 +579,7 @@ export default function App() {
             )}
           </section>
           <ErrorBox error={error ?? snapshot?.error ?? null} />
+          <ErrorBox error={selectionError} />
           {!!snapshot?.cleanup.length && (
             <div className="notice">
               <span>{snapshot.cleanup.length} 处远程临时文件尚未确认清理</span>
@@ -731,21 +816,16 @@ export default function App() {
                           <option value="password">密码</option>
                         </select>
                       </label>
-                      {current.authType === "privateKey" &&
-                        textField(
-                          "privateKeyPath",
-                          "私钥文件",
-                          <button
-                            onClick={() =>
-                              void run(async () => {
-                                const p = await api.chooseKey();
-                                if (p) edit({ privateKeyPath: p });
-                              })
-                            }
-                          >
-                            选择文件
-                          </button>,
-                        )}
+                      {current.authType === "privateKey" && (
+                        <PrivateKeyField
+                          key={current.id}
+                          value={current.privateKeyPath}
+                          onChange={(privateKeyPath) =>
+                            edit({ privateKeyPath })
+                          }
+                          error={fieldError("privateKeyPath")}
+                        />
+                      )}
                       <label className="field">
                         {current.authType === "password" ? "密码" : "私钥口令"}
                         <SecretField
@@ -1012,11 +1092,21 @@ export default function App() {
       {browserRequest && (
         <DirectoryPicker
           request={browserRequest}
-          snapshot={snapshot}
+          mode={boot.mode === "send" ? "single" : "multiple"}
+          snapshot={browserSnapshot}
           onResumeChallenge={() => setDismissedChallenge("")}
           onError={setError}
-          onDismiss={() => setBrowserRequest(null)}
+          onDismiss={() => {
+            if (boot.mode === "manage" && browserSnapshot?.error)
+              setOperationSnapshot(browserSnapshot);
+            setBrowserRequest(null);
+          }}
           onAdd={(directories) => {
+            if (boot.mode === "send") {
+              if (browserRequest.serverId === serverId && directories[0])
+                chooseDirectory(directories[0].path);
+              return;
+            }
             const server = settings.servers.find(
               (s) => s.id === browserRequest.serverId,
             );

@@ -8,6 +8,8 @@ export function ChangeIntegration(arg1:string):Promise<remotesend.Result>;
 
 export function CloseDirectoryBrowser(arg1:string):Promise<remotesend.Result>;
 
+export function DiscoverPrivateKeys():Promise<remotesend.Result>;
+
 export function Exit():Promise<remotesend.Result>;
 
 export function GetBootstrap():Promise<remotesend.Result>;
@@ -23,6 +25,8 @@ export function OpenDirectoryBrowser(arg1:remotesend.TestInput):Promise<remotese
 export function OpenManager():Promise<remotesend.Result>;
 
 export function ReadRemoteDirectory(arg1:remotesend.BrowserReadInput):Promise<remotesend.Result>;
+
+export function RememberSendTarget(arg1:remotesend.SendTarget):Promise<remotesend.Result>;
 
 export function ResolveChallenge(arg1:remotesend.Answer):Promise<remotesend.Result>;
 

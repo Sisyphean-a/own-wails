@@ -19,11 +19,13 @@
 ## 数据与外部副作用
 
 - 配置与凭据分开：普通配置不能包含密码或私钥口令，Windows 凭据读取结果不能回传到页面；凭据/配置跨存储更新失败要恢复旧值或明确暴露部分失败。
+- 本机 SSH 私钥自动发现只定位当前用户 `.ssh` 下的常用文件，返回路径，不读取/回传密钥内容，不解析 SSH config 或使用 Agent；已有或手动路径优先，多个候选由用户选择，不能自动轮流认证或自动保存。代表入口：[`privatekeys.go`](../../../RemoteSend/internal/remotesend/privatekeys.go)、[`PrivateKeyField.tsx`](../../../RemoteSend/frontend/src/PrivateKeyField.tsx)。
 - 主机信任属于本应用自己的记录；未知主机需要确认，已知指纹变化必须阻止连接并通过管理操作重新核对，不能添加忽略校验的降级。
 - 上传以单文件结果为单位。局部错误继续，共享连接错误停止未开始的文件；不自动重试、重连或切换协议，重试不重新发送成功项。
 - 未确认清理的远程副作用由窗口级列表持有，不能随重试或单文件结果替换而丢失原端点；退出前仍需呈现，不能把它误改成自动重连清理或后台历史任务。
 - 覆盖不能先删除旧文件；先上传独占临时文件，提交前重检目标，确认后安全提交。服务器能力不足或提交结果不确定必须明确失败，不能通过危险回退模拟成功。
-- 远程目录选择是管理窗口内的只读 SFTP 会话，不是新窗口或后台扫描器；按层级读取，选择只写入未保存表单，关闭选择器即释放浏览连接。不能为选择目录增加远程创建、删除或递归扫描副作用。
+- 远程目录选择复用只读 SFTP 会话：管理窗口跨层级多选加入未保存常用目录，发送窗口单选直接用于发送。发送浏览只从 Store 按 ID 取得已保存服务器；两个模式均按层级读取、关闭即释放，不创建、删除或递归扫描远程目录。上传/测试与浏览使用独立 Engine 保留上传结果、清理残留和重试，operationId 路由挑战与取消；两种操作不得同时启动。
+- 发送位置独立记忆上次服务器及每个服务器的目录，不修改常用目录表单或保存秘密。使用与配置相同的跨进程锁，锁内重读合并并原子替换，不能用单窗口旧快照覆盖其他目标的选择；损坏记录不静默覆盖。恢复先验证服务器仍存在，历史目录优先于默认目录，不自动连接或发送。代表入口：[`selection.go`](../../../RemoteSend/internal/remotesend/selection.go)。
 - 当前用户会话内的目标锁只协调可识别为相同连接与路径的本应用任务，不代表跨账号、路径别名、其他客户端或远端物理文件的全局锁。
 
 所有者：[`internal/remotesend/config.go`](../../../RemoteSend/internal/remotesend/config.go)、[`connection.go`](../../../RemoteSend/internal/remotesend/connection.go)、[`browser.go`](../../../RemoteSend/internal/remotesend/browser.go)、[`transfer.go`](../../../RemoteSend/internal/remotesend/transfer.go)、[`platform_windows.go`](../../../RemoteSend/internal/remotesend/platform_windows.go)。这些规则用于防止把便捷发送工具扩成驻留同步服务，或为兼容服务器而牺牲远程旧文件与认证安全；普通字段和状态定义直接以代码为准。
