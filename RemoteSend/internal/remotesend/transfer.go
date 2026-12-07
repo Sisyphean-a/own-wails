@@ -36,6 +36,7 @@ func (e *Engine) copyLocked() Snapshot {
 	s := e.snapshot
 	s.Files = append([]File{}, s.Files...)
 	s.Cleanup = append([]CleanupArtifact{}, e.cleanup...)
+	s.LocalLinks = append([]LocalLink{}, s.LocalLinks...)
 	if s.Kind == "upload" {
 		s.Progress = transferProgress(s.Files)
 	}
@@ -116,7 +117,7 @@ func (e *Engine) begin(kind string, server Server, dir string, files []File, wor
 	}()
 	return initial, nil
 }
-func (e *Engine) Start(server Server, dir string, files []File) (Snapshot, error) {
+func (e *Engine) Start(server Server, dir string, files []File, followDirectoryLinks bool) (Snapshot, error) {
 	if !RemoteAbsolute(dir) {
 		return Snapshot{}, invalid("remoteDirectory", "请填写远程绝对目录")
 	}
@@ -125,11 +126,15 @@ func (e *Engine) Start(server Server, dir string, files []File) (Snapshot, error
 	}
 	selected := append([]File{}, files...)
 	for i := range selected {
-		f := MakeFile(selected[i].LocalPath)
+		f, opened := describeLocal(selected[i].LocalPath, followDirectoryLinks)
+		if opened != nil {
+			opened.Close()
+		}
 		f.ID = selected[i].ID
 		selected[i] = f
 	}
 	return e.begin("upload", server, dir, selected, func(ctx context.Context) error {
+		e.change(func(s *Snapshot) { s.FollowDirectoryLinks = followDirectoryLinks })
 		if err := e.scan(ctx, selected); err != nil {
 			return err
 		}
@@ -146,6 +151,16 @@ func (e *Engine) Retry(server Server) (Snapshot, error) {
 		f := &old.Files[i]
 		if f.State == "failed" || f.State == "not_sent" {
 			fresh := MakeFile(f.LocalPath)
+			if f.source != nil && len(f.source.links) > 0 {
+				fresh = *f
+				fresh.State = "pending"
+				fresh.Error = nil
+				fresh.BytesSent = "0"
+			}
+			if f.CommitHash != "" {
+				fresh.State = "pending"
+				fresh.Error = nil
+			}
 			fresh.ID = f.ID
 			fresh.RelativePath = f.RelativePath
 			fresh.CommitHash = f.CommitHash
@@ -162,7 +177,10 @@ func (e *Engine) Retry(server Server) (Snapshot, error) {
 	if !any {
 		return Snapshot{}, invalid("files", "没有失败或未发送的文件")
 	}
-	return e.begin("upload", server, old.RemoteDirectory, old.Files, func(ctx context.Context) error { return e.uploadBatch(ctx, server, old.RemoteDirectory) })
+	return e.begin("upload", server, old.RemoteDirectory, old.Files, func(ctx context.Context) error {
+		e.change(func(s *Snapshot) { s.FollowDirectoryLinks = old.FollowDirectoryLinks; s.LocalLinks = old.LocalLinks })
+		return e.uploadBatch(ctx, server, old.RemoteDirectory)
+	})
 }
 func (e *Engine) Test(input TestInput) (Snapshot, error) {
 	if err := Validate(Settings{SchemaVersion: 1, Servers: []Server{input.Server}}, true); err != nil {
@@ -223,6 +241,7 @@ func (e *Engine) Resolve(a Answer) error {
 		return Failure("CHALLENGE_STALE", "此确认已过期，请查看当前操作状态")
 	}
 	valid := (c.Kind == "file_conflict" && (a.Decision == "skip" || a.Decision == "overwrite")) || (c.Kind == "host_trust" && (a.Decision == "accept" || a.Decision == "reject")) || (c.Kind == "secret_input" && (a.Decision == "provide" || a.Decision == "cancel"))
+	valid = valid || (c.Kind == "local_links" && (a.Decision == "follow" || a.Decision == "cancel"))
 	if !valid {
 		return invalid("decision", "不支持此确认操作")
 	}
@@ -335,9 +354,14 @@ func (e *Engine) uploadOne(ctx context.Context, c *connection, server Server, di
 		return false, err
 	}
 	defer unlock()
-	if err = localPlain(f.LocalPath); err != nil {
-		return false, Failure("LOCAL_FILE_FAILED", "本地路径不可读取或变为链接，请检查后重试")
+	if f.source == nil {
+		return false, Failure("LOCAL_FILE_FAILED", "本地来源未经扫描，请重新发起发送")
 	}
+	source, err := f.source.open(f.LocalPath)
+	if err != nil {
+		return false, Failure("LOCAL_SOURCE_CHANGED", "本地来源或链接目标发生变化、失效或无法读取；请重新发起发送并确认")
+	}
+	defer source.Close()
 	if f.IsDirectory {
 		if err = ensureRemoteDirectory(c, dir, f.RelativePath, true); err != nil {
 			return connectionError(err), Failure("REMOTE_PATH_FAILED", "无法建立远程目录，或路径包含链接/非目录")
@@ -349,11 +373,6 @@ func (e *Engine) uploadOne(ctx context.Context, c *connection, server Server, di
 		return connectionError(err), Failure("REMOTE_PATH_FAILED", "无法建立目标父目录，或路径包含链接/非目录")
 	}
 	dir = path.Dir(target)
-	source, err := os.Open(f.LocalPath)
-	if err != nil {
-		return false, Failure("LOCAL_FILE_FAILED", "本地文件无法读取，请检查文件是否仍存在")
-	}
-	defer source.Close()
 	before, err := source.Stat()
 	if err != nil || !before.Mode().IsRegular() {
 		return false, Failure("LOCAL_FILE_FAILED", "本地对象不是可读取的普通文件")
@@ -454,6 +473,13 @@ func (e *Engine) uploadOne(ctx context.Context, c *connection, server Server, di
 	after, err := source.Stat()
 	if err != nil || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) || sent != before.Size() {
 		return false, Failure("LOCAL_FILE_FAILED", "本地文件在上传期间发生变化，请停止修改后重试")
+	}
+	if len(f.source.links) > 0 {
+		checked, err := f.source.open(f.LocalPath)
+		if err != nil {
+			return false, Failure("LOCAL_SOURCE_CHANGED", "上传期间链接目标发生变化，未提交；请重新发起发送并确认")
+		}
+		checked.Close()
 	}
 	remoteInfo, err := c.sftp.Stat(temp)
 	if err != nil {

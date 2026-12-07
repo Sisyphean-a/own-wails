@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -229,6 +230,7 @@ export default function App() {
   const [selected, setSelected] = useState("");
   const [serverId, setServerId] = useState("");
   const [directory, setDirectory] = useState("");
+  const [followDirectoryLinks, setFollowDirectoryLinks] = useState(false);
   const [query, setQuery] = useState("");
   const [dirty, setDirty] = useState(false);
   const [secrets, setSecrets] = useState<Record<string, SecretChange>>({});
@@ -247,10 +249,14 @@ export default function App() {
   const snapshot = browserRequest ? browserSnapshot : operationSnapshot;
   const busy =
     !!browserRequest || (!!operationSnapshot && !terminal(operationSnapshot));
-  const files =
+  const files = useMemo(() =>
     operationSnapshot?.kind === "upload"
       ? operationSnapshot.files
-      : (boot?.files ?? []);
+      : (boot?.files ?? []).map((f) =>
+          followDirectoryLinks && f.error?.code === "LOCAL_LINK_DISABLED"
+            ? { ...f, state: "pending", error: null }
+            : f,
+        ), [operationSnapshot, boot, followDirectoryLinks]);
   const current = settings.servers.find((s) => s.id === selected);
   const target = settings.servers.find((s) => s.id === serverId);
   const refs = useRef({ busy, dirty, serverId, directory });
@@ -472,6 +478,7 @@ export default function App() {
         serverId,
         directory,
         boot!.files.map((f) => f.id),
+        followDirectoryLinks,
       );
       apply(s);
     });
@@ -616,6 +623,13 @@ export default function App() {
                 </button>
               </div>
             </div>
+            <label className="check local-links-option">
+              <input type="checkbox" checked={followDirectoryLinks}
+                disabled={busy || working || !!operationSnapshot}
+                onChange={(e) => setFollowDirectoryLinks(e.target.checked)} />
+              <span>跟随本地目录链接，上传实际内容</span>
+            </label>
+            <small className="muted">默认不跟随；开启后扫描实际内容，连接前统一确认链接位置，不修改原链接。</small>
             {settings.servers.length === 0 && (
               <div className="empty-inline">
                 <span>尚未配置服务器 · 添加后继续发送</span>
@@ -1297,6 +1311,18 @@ export default function App() {
               </div>
             ))}
           </dl>
+          {challenge.kind === "local_links" && (
+            <div className="local-link-list" aria-label="本次目录链接实际位置">
+              {snapshot.localLinks.map((link) => (
+                <div className="local-link-item" key={link.path}>
+                  <strong>{link.kind}{link.outsideSelection ? " · 选区外" : ""}</strong>
+                  <span className="mono">{link.path}</span>
+                  <span className="muted">实际位置</span>
+                  <span className="mono">{link.target}</span>
+                </div>
+              ))}
+            </div>
+          )}
           {challenge.kind === "secret_input" && (
             <label className="field">
               本次认证信息
@@ -1321,6 +1347,11 @@ export default function App() {
                 >
                   信任此指纹
                 </button>
+              </>
+            ) : challenge.kind === "local_links" ? (
+              <>
+                <button autoFocus disabled={working} onClick={() => void answer("cancel")}>取消发送</button>
+                <button className="primary" disabled={working} onClick={() => void answer("follow")}>确认上传实际内容</button>
               </>
             ) : challenge.kind === "file_conflict" ? (
               <>

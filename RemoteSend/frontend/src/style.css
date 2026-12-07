@@ -645,6 +645,26 @@ dialog > p {
 .details + .field {
   margin-top: 12px;
 }
+.local-links-option {
+  margin-bottom: 4px;
+}
+.local-link-list {
+  max-height: 42dvh;
+  overflow: auto;
+  margin-top: 12px;
+  border-block: 1px solid var(--weak);
+}
+.local-link-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.local-link-item + .local-link-item {
+  border-top: 1px solid var(--weak);
+}
 .directory-list input {
   font-size: 12px;
 }

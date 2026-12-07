@@ -391,7 +391,7 @@ func TestRealSFTPPartialFailureConflictAndHostTrust(t *testing.T) {
 	events := make(chan Snapshot, 128)
 	e := NewEngine(store, func(s Snapshot) { events <- s })
 	defer e.CancelWait()
-	_, err := e.Start(server, filepath.ToSlash(remote), []File{MakeFile(source), MakeFile(filepath.Join(local, "missing")), MakeFile(last)})
+	_, err := e.Start(server, filepath.ToSlash(remote), []File{MakeFile(source), MakeFile(filepath.Join(local, "missing")), MakeFile(last)}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -433,7 +433,7 @@ func TestRealSFTPPartialFailureConflictAndHostTrust(t *testing.T) {
 	if string(b) != "external change" {
 		t.Fatal("retry resent an already successful file")
 	}
-	_, err = e.Start(server, filepath.ToSlash(remote), []File{MakeFile(source)})
+	_, err = e.Start(server, filepath.ToSlash(remote), []File{MakeFile(source)}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -538,7 +538,7 @@ func TestUnreadableSelectionDoesNotConnectOrRequestCredentials(t *testing.T) {
 	events := make(chan Snapshot, 16)
 	e := NewEngine(testStore(t), func(s Snapshot) { events <- s })
 	defer e.CancelWait()
-	if _, err := e.Start(testServer(), "/upload", []File{MakeFile(filepath.Join(t.TempDir(), "missing"))}); err != nil {
+	if _, err := e.Start(testServer(), "/upload", []File{MakeFile(filepath.Join(t.TempDir(), "missing"))}, false); err != nil {
 		t.Fatal(err)
 	}
 	result := waitOperation(t, e, events, func(s Snapshot) Answer { t.Fatal("invalid selection requested credentials"); return Answer{} })

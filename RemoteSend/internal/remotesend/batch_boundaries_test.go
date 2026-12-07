@@ -23,7 +23,7 @@ func TestAuthenticationFailureDoesNotReconnect(t *testing.T) {
 	events := make(chan Snapshot, 128)
 	engine := NewEngine(store, func(s Snapshot) { events <- s })
 	defer engine.CancelWait()
-	if _, err := engine.Start(server, filepath.ToSlash(remote), []File{MakeFile(source)}); err != nil {
+	if _, err := engine.Start(server, filepath.ToSlash(remote), []File{MakeFile(source)}, false); err != nil {
 		t.Fatal(err)
 	}
 	final := waitOperation(t, engine, events, acceptOnly)
@@ -41,7 +41,7 @@ func TestRemoteDirectoryConflictLeavesExistingFile(t *testing.T) {
 	events := make(chan Snapshot, 128)
 	engine := NewEngine(store, func(s Snapshot) { events <- s })
 	defer engine.CancelWait()
-	if _, err := engine.Start(server, filepath.ToSlash(remote), []File{MakeFile(folder)}); err != nil {
+	if _, err := engine.Start(server, filepath.ToSlash(remote), []File{MakeFile(folder)}, false); err != nil {
 		t.Fatal(err)
 	}
 	final := waitOperation(t, engine, events, acceptOnly)
@@ -93,7 +93,7 @@ func TestHostKeyChangeDuringReconnectStops(t *testing.T) {
 		events <- s
 	})
 	defer engine.CancelWait()
-	if _, err := engine.Start(server, filepath.ToSlash(remote), []File{MakeFile(source)}); err != nil {
+	if _, err := engine.Start(server, filepath.ToSlash(remote), []File{MakeFile(source)}, false); err != nil {
 		t.Fatal(err)
 	}
 	final := waitOperation(t, engine, events, acceptOnly)
@@ -151,7 +151,7 @@ func TestRemoteDirectoryJunctionNotUsedAsUploadDestination(t *testing.T) {
 	events := make(chan Snapshot, 128)
 	engine := NewEngine(store, func(s Snapshot) { events <- s })
 	defer engine.CancelWait()
-	if _, err := engine.Start(server, filepath.ToSlash(remote), []File{MakeFile(folder)}); err != nil {
+	if _, err := engine.Start(server, filepath.ToSlash(remote), []File{MakeFile(folder)}, true); err != nil {
 		t.Fatal(err)
 	}
 	final := waitOperation(t, engine, events, acceptOnly)

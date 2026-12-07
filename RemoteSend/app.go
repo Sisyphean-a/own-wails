@@ -151,7 +151,7 @@ func (a *App) StartTask(input core.StartInput) core.Result {
 		seen[id] = true
 		files = append(files, f)
 	}
-	snapshot, err := a.engine.Start(server, input.RemoteDirectory, files)
+	snapshot, err := a.engine.Start(server, input.RemoteDirectory, files, input.FollowDirectoryLinks)
 	if err == nil {
 		a.lastServerID = server.ID
 	}

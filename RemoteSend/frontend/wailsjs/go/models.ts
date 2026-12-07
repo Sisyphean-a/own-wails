@@ -264,6 +264,7 @@ export namespace remotesend {
 	
 	
 	export class StartInput {
+	    followDirectoryLinks: boolean;
 	    serverId: string;
 	    remoteDirectory: string;
 	    fileIds: string[];
@@ -274,6 +275,7 @@ export namespace remotesend {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.followDirectoryLinks = source["followDirectoryLinks"];
 	        this.serverId = source["serverId"];
 	        this.remoteDirectory = source["remoteDirectory"];
 	        this.fileIds = source["fileIds"];

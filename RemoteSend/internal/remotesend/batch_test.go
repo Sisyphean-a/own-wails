@@ -82,7 +82,7 @@ func TestTenFoldersOneHundredDocumentsAndEmptyDirectory(t *testing.T) {
 	events := make(chan Snapshot, 2048)
 	engine := NewEngine(store, func(s Snapshot) { events <- s })
 	defer engine.CancelWait()
-	if _, err := engine.Start(server, filepath.ToSlash(remote), roots); err != nil {
+	if _, err := engine.Start(server, filepath.ToSlash(remote), roots, false); err != nil {
 		t.Fatal(err)
 	}
 	final := waitOperation(t, engine, events, acceptOnly)
@@ -127,7 +127,7 @@ func TestNetworkDropRestartsOnlyIncompleteFile(t *testing.T) {
 		events <- s
 	})
 	defer engine.CancelWait()
-	if _, err := engine.Start(server, filepath.ToSlash(remote), []File{MakeFile(first), MakeFile(large)}); err != nil {
+	if _, err := engine.Start(server, filepath.ToSlash(remote), []File{MakeFile(first), MakeFile(large)}, false); err != nil {
 		t.Fatal(err)
 	}
 	secretPrompts := 0
@@ -177,7 +177,7 @@ func TestCommitLostReplyVerifiedWithoutOverwrite(t *testing.T) {
 			events := make(chan Snapshot, 256)
 			engine := NewEngine(store, func(s Snapshot) { events <- s })
 			defer engine.CancelWait()
-			if _, err := engine.Start(server, filepath.ToSlash(remote), []File{MakeFile(source)}); err != nil {
+			if _, err := engine.Start(server, filepath.ToSlash(remote), []File{MakeFile(source)}, false); err != nil {
 				t.Fatal(err)
 			}
 			final := waitOperation(t, engine, events, func(s Snapshot) Answer {
@@ -240,7 +240,7 @@ func TestReconnectBudgetAndCancellation(t *testing.T) {
 			})
 			defer engine.CancelWait()
 			started := time.Now()
-			if _, err := engine.Start(server, filepath.ToSlash(remote), []File{MakeFile(source)}); err != nil {
+			if _, err := engine.Start(server, filepath.ToSlash(remote), []File{MakeFile(source)}, false); err != nil {
 				t.Fatal(err)
 			}
 			final := waitOperation(t, engine, events, acceptOnly)
@@ -267,7 +267,7 @@ func TestLocalAndRemoteLinksNotTraversed(t *testing.T) {
 	events := make(chan Snapshot, 128)
 	engine := NewEngine(store, func(s Snapshot) { events <- s })
 	defer engine.CancelWait()
-	if _, err := engine.Start(server, filepath.ToSlash(remote), []File{MakeFile(folder)}); err != nil {
+	if _, err := engine.Start(server, filepath.ToSlash(remote), []File{MakeFile(folder)}, false); err != nil {
 		t.Fatal(err)
 	}
 	final := waitOperation(t, engine, events, acceptOnly)

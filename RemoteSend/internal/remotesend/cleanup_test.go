@@ -51,7 +51,7 @@ func TestSkipAfterUploadAndCleanupDisconnectReconnectsRemainingFiles(t *testing.
 		events <- s
 	})
 	defer engine.CancelWait()
-	if _, err := engine.Start(server, filepath.ToSlash(remote), []File{MakeFile(source), MakeFile(next)}); err != nil {
+	if _, err := engine.Start(server, filepath.ToSlash(remote), []File{MakeFile(source), MakeFile(next)}, false); err != nil {
 		t.Fatal(err)
 	}
 	timer := time.NewTimer(20 * time.Second)

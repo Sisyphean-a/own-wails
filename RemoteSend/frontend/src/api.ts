@@ -63,7 +63,15 @@ export interface TransferProgress {
   totalBytes: string;
   sentBytes: string;
 }
+export interface LocalLink {
+  path: string;
+  target: string;
+  kind: string;
+  outsideSelection: boolean;
+}
 export interface Snapshot {
+  followDirectoryLinks: boolean;
+  localLinks: LocalLink[];
   operationId: string;
   progress: TransferProgress;
   scannedItems: number;
@@ -139,9 +147,10 @@ export async function start(
   serverId: string,
   remoteDirectory: string,
   fileIds: string[],
+  followDirectoryLinks: boolean,
 ) {
   return unwrap<Snapshot>(
-    go.StartTask(new models.StartInput({ serverId, remoteDirectory, fileIds })),
+    go.StartTask(new models.StartInput({ serverId, remoteDirectory, fileIds, followDirectoryLinks })),
   );
 }
 export async function retry() {

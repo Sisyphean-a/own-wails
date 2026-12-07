@@ -3,8 +3,6 @@ package remotesend
 import (
 	"errors"
 	"github.com/google/uuid"
-	"os"
-	"strconv"
 )
 
 type Fault struct {
@@ -80,6 +78,7 @@ type TestInput struct {
 	Secret *string `json:"secret"`
 }
 type File struct {
+	source         *localSource
 	ID             string  `json:"id"`
 	RelativePath   string  `json:"relativePath"`
 	IsDirectory    bool    `json:"isDirectory"`
@@ -96,16 +95,9 @@ type File struct {
 }
 
 func MakeFile(p string) File {
-	f := File{ID: NewID(), LocalPath: p, Name: baseName(p), State: "pending", BytesSent: "0"}
-	info, err := os.Lstat(p)
-	if err != nil || localPlain(p) != nil || (!info.Mode().IsRegular() && !info.IsDir()) {
-		f.State = "failed"
-		f.Error = Failure("LOCAL_FILE_FAILED", "文件或目录不可读取，或为不支持的链接/特殊文件，请重新选择")
-	} else if info.IsDir() {
-		f.IsDirectory = true
-	} else {
-		n := strconv.FormatInt(info.Size(), 10)
-		f.SizeBytes = &n
+	f, opened := describeLocal(p, false)
+	if opened != nil {
+		opened.Close()
 	}
 	return f
 }
@@ -124,27 +116,30 @@ type CleanupArtifact struct {
 }
 
 type Snapshot struct {
-	OperationID      string            `json:"operationId"`
-	ScannedItems     int               `json:"scannedItems"`
-	ReconnectAttempt int               `json:"reconnectAttempt"`
-	ReconnectLimit   int               `json:"reconnectLimit"`
-	Kind             string            `json:"kind"`
-	Revision         uint64            `json:"revision"`
-	State            string            `json:"state"`
-	ServerID         string            `json:"serverId"`
-	ServerName       string            `json:"serverName"`
-	RemoteDirectory  string            `json:"remoteDirectory"`
-	Files            []File            `json:"files"`
-	Cleanup          []CleanupArtifact `json:"cleanup"`
-	Browser          *BrowserLocation  `json:"browser"`
-	Progress         TransferProgress  `json:"progress"`
-	Challenge        *Challenge        `json:"challenge"`
-	Error            *Fault            `json:"error"`
+	FollowDirectoryLinks bool              `json:"followDirectoryLinks"`
+	LocalLinks           []LocalLink       `json:"localLinks"`
+	OperationID          string            `json:"operationId"`
+	ScannedItems         int               `json:"scannedItems"`
+	ReconnectAttempt     int               `json:"reconnectAttempt"`
+	ReconnectLimit       int               `json:"reconnectLimit"`
+	Kind                 string            `json:"kind"`
+	Revision             uint64            `json:"revision"`
+	State                string            `json:"state"`
+	ServerID             string            `json:"serverId"`
+	ServerName           string            `json:"serverName"`
+	RemoteDirectory      string            `json:"remoteDirectory"`
+	Files                []File            `json:"files"`
+	Cleanup              []CleanupArtifact `json:"cleanup"`
+	Browser              *BrowserLocation  `json:"browser"`
+	Progress             TransferProgress  `json:"progress"`
+	Challenge            *Challenge        `json:"challenge"`
+	Error                *Fault            `json:"error"`
 }
 type StartInput struct {
-	ServerID        string   `json:"serverId"`
-	RemoteDirectory string   `json:"remoteDirectory"`
-	FileIDs         []string `json:"fileIds"`
+	FollowDirectoryLinks bool     `json:"followDirectoryLinks"`
+	ServerID             string   `json:"serverId"`
+	RemoteDirectory      string   `json:"remoteDirectory"`
+	FileIDs              []string `json:"fileIds"`
 }
 type Answer struct {
 	OperationID string `json:"operationId"`
