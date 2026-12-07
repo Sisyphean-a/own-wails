@@ -11,19 +11,21 @@ function Read-ClassicNode([string]$Path) {
   return [pscustomobject]@{exists=$true;values=$values;children=@($key.GetSubKeyNames())}
  } finally {$key.Dispose()}
 }
+function Classic-DirectoryPath {return $script:classicMenuPath.Replace('\*\shell\','\Directory\shell\')}
 function Read-ClassicMenu {
  $menu=Read-ClassicNode $script:classicMenuPath
+ $directory=Read-ClassicNode (Classic-DirectoryPath)
  $class=Read-ClassicNode $script:classicClassPath
  $server=Read-ClassicNode ($script:classicClassPath+'\InprocServer32')
  $state='missing'
- if($menu.exists -or $class.exists){
+ if($menu.exists -or $directory.exists -or $class.exists){
   $state='owned'
-  foreach($node in @($menu,$class)){
+  foreach($node in @($menu,$directory,$class)){
    if($node.exists -and (-not $node.values.ContainsKey('RemoteSendOwner') -or $node.values['RemoteSendOwner'].value -ne $script:classicMenuOwner)){$state='external'}
   }
-  if($menu.children.Count -or $server.children.Count -or @($class.children|Where-Object{$_ -ne 'InprocServer32'}).Count){$state='external'}
+  if($menu.children.Count -or $directory.children.Count -or $server.children.Count -or @($class.children|Where-Object{$_ -ne 'InprocServer32'}).Count){$state='external'}
  }
- return [pscustomobject]@{state=$state;menu=$menu;class=$class;server=$server}
+ return [pscustomobject]@{state=$state;menu=$menu;directory=$directory;class=$class;server=$server}
 }
 function Test-ClassicValues($Node,$Expected) {
  if(-not $Node.exists){return $false}
@@ -36,7 +38,7 @@ function Test-ClassicMenu([string]$Directory) {
  $snapshot=Read-ClassicMenu
  if($snapshot.state -ne 'owned'){return $false}
  $menu=@{MUIVerb='发送到远程服务器';ExplorerCommandHandler=$script:classicClassID;MultiSelectModel='Player';Icon=('"{0}\RemoteSendShell.dll",-101' -f $Directory);NeverDefault='';CommandStateSync=''}
- return (Test-ClassicValues $snapshot.menu $menu) -and (Test-ClassicValues $snapshot.server @{''=(Join-Path $Directory 'RemoteSendShell.dll');ThreadingModel='Apartment'})
+ return (Test-ClassicValues $snapshot.menu $menu) -and (Test-ClassicValues $snapshot.directory $menu) -and (Test-ClassicValues $snapshot.server @{''=(Join-Path $Directory 'RemoteSendShell.dll');ThreadingModel='Apartment'})
 }
 function Write-ClassicNode([string]$Path,$Values) {
  $key=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($Path)
@@ -49,6 +51,8 @@ function Set-ClassicMenu([string]$Directory) {
  Write-ClassicNode ($script:classicClassPath+'\InprocServer32') @{''=(Join-Path $Directory 'RemoteSendShell.dll');ThreadingModel='Apartment'}
  Write-ClassicNode $script:classicMenuPath @{RemoteSendOwner=$script:classicMenuOwner}
  Write-ClassicNode $script:classicMenuPath @{MUIVerb='发送到远程服务器';ExplorerCommandHandler=$script:classicClassID;MultiSelectModel='Player';Icon=('"{0}\RemoteSendShell.dll",-101' -f $Directory);NeverDefault='';CommandStateSync=''}
+ Write-ClassicNode (Classic-DirectoryPath) @{RemoteSendOwner=$script:classicMenuOwner}
+ Write-ClassicNode (Classic-DirectoryPath) @{MUIVerb='发送到远程服务器';ExplorerCommandHandler=$script:classicClassID;MultiSelectModel='Player';Icon=('"{0}\RemoteSendShell.dll",-101' -f $Directory);NeverDefault='';CommandStateSync=''}
  if(-not (Test-ClassicMenu $Directory)){throw '经典菜单写入后校验失败。'}
 }
 function Remove-ClassicMenu {
@@ -56,7 +60,7 @@ function Remove-ClassicMenu {
  if($snapshot.state -eq 'missing'){return}
  if($snapshot.state -ne 'owned'){throw '经典菜单存在其他来源的同名入口或 COM 注册，不会移除。'}
  # Rule: 非递归删除；不删除其他扩展，也不更改系统的经典/新版菜单设置。
- foreach($path in @($script:classicMenuPath,($script:classicClassPath+'\InprocServer32'),$script:classicClassPath)){
+ foreach($path in @($script:classicMenuPath,(Classic-DirectoryPath),($script:classicClassPath+'\InprocServer32'),$script:classicClassPath)){
   [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($path,$false)
  }
 }
@@ -64,7 +68,7 @@ function Restore-ClassicMenu($Snapshot) {
  if($Snapshot.state -eq 'external'){throw '无法恢复不属于本应用的经典菜单入口。'}
  Remove-ClassicMenu
  if($Snapshot.state -eq 'missing'){return}
- foreach($item in @(@($script:classicClassPath,$Snapshot.class),@(($script:classicClassPath+'\InprocServer32'),$Snapshot.server),@($script:classicMenuPath,$Snapshot.menu))){
+ foreach($item in @(@($script:classicClassPath,$Snapshot.class),@(($script:classicClassPath+'\InprocServer32'),$Snapshot.server),@($script:classicMenuPath,$Snapshot.menu),@((Classic-DirectoryPath),$Snapshot.directory))){
   if(-not $item[1].exists){continue}
   $key=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($item[0])
   try {foreach($name in $item[1].values.Keys){$value=$item[1].values[$name];$key.SetValue($name,$value.value,$value.kind)}}finally{$key.Dispose()}

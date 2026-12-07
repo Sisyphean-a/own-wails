@@ -80,23 +80,29 @@ type TestInput struct {
 	Secret *string `json:"secret"`
 }
 type File struct {
-	ID          string  `json:"id"`
-	LocalPath   string  `json:"localPath"`
-	Name        string  `json:"name"`
-	SizeBytes   *string `json:"sizeBytes"`
-	State       string  `json:"state"`
-	BytesSent   string  `json:"bytesSent"`
-	RemotePath  string  `json:"remotePath"`
-	Error       *Fault  `json:"error"`
-	CleanupPath string  `json:"cleanupPath"`
+	ID             string  `json:"id"`
+	RelativePath   string  `json:"relativePath"`
+	IsDirectory    bool    `json:"isDirectory"`
+	CommitHash     string  `json:"-"`
+	CommitEndpoint string  `json:"-"`
+	LocalPath      string  `json:"localPath"`
+	Name           string  `json:"name"`
+	SizeBytes      *string `json:"sizeBytes"`
+	State          string  `json:"state"`
+	BytesSent      string  `json:"bytesSent"`
+	RemotePath     string  `json:"remotePath"`
+	Error          *Fault  `json:"error"`
+	CleanupPath    string  `json:"cleanupPath"`
 }
 
 func MakeFile(p string) File {
 	f := File{ID: NewID(), LocalPath: p, Name: baseName(p), State: "pending", BytesSent: "0"}
-	info, err := os.Stat(p)
-	if err != nil || !info.Mode().IsRegular() {
+	info, err := os.Lstat(p)
+	if err != nil || localPlain(p) != nil || (!info.Mode().IsRegular() && !info.IsDir()) {
 		f.State = "failed"
-		f.Error = Failure("LOCAL_FILE_FAILED", "文件不存在、不可读取或不是普通文件，请重新选择")
+		f.Error = Failure("LOCAL_FILE_FAILED", "文件或目录不可读取，或为不支持的链接/特殊文件，请重新选择")
+	} else if info.IsDir() {
+		f.IsDirectory = true
 	} else {
 		n := strconv.FormatInt(info.Size(), 10)
 		f.SizeBytes = &n
@@ -118,18 +124,22 @@ type CleanupArtifact struct {
 }
 
 type Snapshot struct {
-	OperationID     string            `json:"operationId"`
-	Kind            string            `json:"kind"`
-	Revision        uint64            `json:"revision"`
-	State           string            `json:"state"`
-	ServerID        string            `json:"serverId"`
-	ServerName      string            `json:"serverName"`
-	RemoteDirectory string            `json:"remoteDirectory"`
-	Files           []File            `json:"files"`
-	Cleanup         []CleanupArtifact `json:"cleanup"`
-	Browser         *BrowserLocation  `json:"browser"`
-	Challenge       *Challenge        `json:"challenge"`
-	Error           *Fault            `json:"error"`
+	OperationID      string            `json:"operationId"`
+	ScannedItems     int               `json:"scannedItems"`
+	ReconnectAttempt int               `json:"reconnectAttempt"`
+	ReconnectLimit   int               `json:"reconnectLimit"`
+	Kind             string            `json:"kind"`
+	Revision         uint64            `json:"revision"`
+	State            string            `json:"state"`
+	ServerID         string            `json:"serverId"`
+	ServerName       string            `json:"serverName"`
+	RemoteDirectory  string            `json:"remoteDirectory"`
+	Files            []File            `json:"files"`
+	Cleanup          []CleanupArtifact `json:"cleanup"`
+	Browser          *BrowserLocation  `json:"browser"`
+	Progress         TransferProgress  `json:"progress"`
+	Challenge        *Challenge        `json:"challenge"`
+	Error            *Fault            `json:"error"`
 }
 type StartInput struct {
 	ServerID        string   `json:"serverId"`

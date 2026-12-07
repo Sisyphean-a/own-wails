@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -215,6 +216,9 @@ type sshFixture struct {
 	clientPrivate ed25519.PrivateKey
 	password      string
 	active        atomic.Int64
+	total         atomic.Int64
+	streamWrap    atomic.Value
+	stopListening func()
 	disconnect    func()
 }
 
@@ -242,6 +246,7 @@ func newSSHFixture(t *testing.T) *sshFixture {
 	}
 	fixture := &sshFixture{address: ln.Addr().String(), clientPrivate: client, password: "integration-secret"}
 	fixture.signer.Store(signer)
+	fixture.stopListening = func() { ln.Close() }
 	var mu sync.Mutex
 	connections := map[net.Conn]bool{}
 	fixture.disconnect = func() {
@@ -263,6 +268,7 @@ func newSSHFixture(t *testing.T) *sshFixture {
 			mu.Lock()
 			connections[raw] = true
 			fixture.active.Add(1)
+			fixture.total.Add(1)
 			mu.Unlock()
 			workers.Add(1)
 			go func() {
@@ -308,7 +314,11 @@ func newSSHFixture(t *testing.T) *sshFixture {
 								continue
 							}
 							_ = req.Reply(true, nil)
-							sf, err := sftp.NewServer(stream)
+							endpoint := io.ReadWriteCloser(stream)
+							if wrap := fixture.streamWrap.Load(); wrap != nil {
+								endpoint = wrap.(func(io.ReadWriteCloser) io.ReadWriteCloser)(endpoint)
+							}
+							sf, err := sftp.NewServer(endpoint)
 							if err != nil {
 								return
 							}

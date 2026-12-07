@@ -2,6 +2,8 @@ package remotesend
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net"
@@ -34,6 +36,9 @@ func (e *Engine) copyLocked() Snapshot {
 	s := e.snapshot
 	s.Files = append([]File{}, s.Files...)
 	s.Cleanup = append([]CleanupArtifact{}, e.cleanup...)
+	if s.Kind == "upload" {
+		s.Progress = transferProgress(s.Files)
+	}
 	return s
 }
 func (e *Engine) Snapshot(id string) (Snapshot, error) {
@@ -124,7 +129,12 @@ func (e *Engine) Start(server Server, dir string, files []File) (Snapshot, error
 		f.ID = selected[i].ID
 		selected[i] = f
 	}
-	return e.begin("upload", server, dir, selected, func(ctx context.Context) error { return e.upload(ctx, server, dir) })
+	return e.begin("upload", server, dir, selected, func(ctx context.Context) error {
+		if err := e.scan(ctx, selected); err != nil {
+			return err
+		}
+		return e.uploadBatch(ctx, server, dir)
+	})
 }
 func (e *Engine) Retry(server Server) (Snapshot, error) {
 	old, err := e.Snapshot("")
@@ -137,6 +147,14 @@ func (e *Engine) Retry(server Server) (Snapshot, error) {
 		if f.State == "failed" || f.State == "not_sent" {
 			fresh := MakeFile(f.LocalPath)
 			fresh.ID = f.ID
+			fresh.RelativePath = f.RelativePath
+			fresh.CommitHash = f.CommitHash
+			fresh.CommitEndpoint = f.CommitEndpoint
+			fresh.RemotePath = f.RemotePath
+			if f.CommitHash != "" {
+				fresh.SizeBytes = f.SizeBytes
+			}
+			fresh.CleanupPath = f.CleanupPath
 			*f = fresh
 			any = true
 		}
@@ -144,7 +162,7 @@ func (e *Engine) Retry(server Server) (Snapshot, error) {
 	if !any {
 		return Snapshot{}, invalid("files", "没有失败或未发送的文件")
 	}
-	return e.begin("upload", server, old.RemoteDirectory, old.Files, func(ctx context.Context) error { return e.upload(ctx, server, old.RemoteDirectory) })
+	return e.begin("upload", server, old.RemoteDirectory, old.Files, func(ctx context.Context) error { return e.uploadBatch(ctx, server, old.RemoteDirectory) })
 }
 func (e *Engine) Test(input TestInput) (Snapshot, error) {
 	if err := Validate(Settings{SchemaVersion: 1, Servers: []Server{input.Server}}, true); err != nil {
@@ -267,64 +285,6 @@ func (e *Engine) rememberCleanup(index int, server Server, remotePath string) {
 		e.cleanup = append(e.cleanup, CleanupArtifact{ServerName: server.Name, Endpoint: endpoint, Path: remotePath})
 	})
 }
-func (e *Engine) upload(ctx context.Context, server Server, dir string) error {
-	initial, _ := e.Snapshot("")
-	pending := false
-	for _, file := range initial.Files {
-		if file.State == "pending" {
-			pending = true
-			break
-		}
-	}
-	if !pending {
-		return nil
-	}
-	c, err := e.connect(ctx, server, nil)
-	if err != nil {
-		return err
-	}
-	defer c.Close()
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	canonical, err := c.sftp.RealPath(dir)
-	if err != nil {
-		return Failure("REMOTE_PATH_FAILED", "无法解析远程目录，请检查路径和权限")
-	}
-	info, err := c.sftp.Stat(canonical)
-	if err != nil || !info.IsDir() {
-		return Failure("REMOTE_PATH_FAILED", "目标目录不存在或不可访问，请选择已有目录")
-	}
-	e.change(func(s *Snapshot) { s.State = "uploading"; s.RemoteDirectory = canonical })
-	initial, _ = e.Snapshot("")
-	for i, f := range initial.Files {
-		if f.State != "pending" {
-			continue
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		fatal, err := e.uploadOne(ctx, c, server, canonical, i, f)
-		if err != nil {
-			fault := AsFault(err)
-			e.file(i, func(f *File) {
-				f.Error = fault
-				if ctx.Err() != nil || errors.Is(err, context.Canceled) {
-					f.State = "cancelled"
-				} else {
-					f.State = "failed"
-				}
-			})
-			if ctx.Err() != nil || errors.Is(err, context.Canceled) {
-				return context.Canceled
-			}
-		}
-		if fatal {
-			return Failure("CONNECTION_LOST", "连接已中断，后续文件未发送；请核实结果后手动重试")
-		}
-	}
-	return nil
-}
 
 type contextWriter struct {
 	ctx      context.Context
@@ -343,7 +303,16 @@ func (w contextWriter) Write(b []byte) (int, error) {
 func connectionError(err error) bool {
 	var status *sftp.StatusError
 	var local *os.PathError
-	return err != nil && !errors.As(err, &status) && !errors.As(err, &local) && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, os.ErrPermission)
+	if fault, ok := err.(*Fault); ok {
+		return fault.Code == "CONNECTION_LOST"
+	}
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	if errors.As(err, &status) {
+		return status.Code == 6 || status.Code == 7
+	}
+	return err != nil && !errors.As(err, &local) && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, os.ErrPermission)
 }
 func (e *Engine) conflict(ctx context.Context, c *connection, target string) (string, error) {
 	answer, err := e.ask(ctx, "file_conflict", "处理同名文件", "远程已有同名文件；覆盖后无法撤销", map[string]string{"remotePath": target}, c.raw)
@@ -353,14 +322,33 @@ func (e *Engine) uploadOne(ctx context.Context, c *connection, server Server, di
 	if strings.ContainsAny(f.Name, "/\\\x00") || f.Name == "." || f.Name == ".." {
 		return false, Failure("LOCAL_FILE_FAILED", "此文件名无法保持原名发送")
 	}
-	target := path.Join(dir, f.Name)
+	if f.RelativePath == "" {
+		f.RelativePath = f.Name
+	}
+	if !validRelative(f.RelativePath) {
+		return false, Failure("LOCAL_FILE_FAILED", "目标相对路径无效")
+	}
+	target := path.Join(dir, f.RelativePath)
 	e.file(index, func(f *File) { f.RemotePath = target })
-	addr := net.JoinHostPort(strings.ToLower(strings.Trim(server.Host, "[]")), strconv.Itoa(server.Port))
-	unlock, err := TryLock("target:" + addr + ":" + server.Username + ":" + target)
+	unlock, err := TryLock(targetLockKey(server, target))
 	if err != nil {
 		return false, err
 	}
 	defer unlock()
+	if err = localPlain(f.LocalPath); err != nil {
+		return false, Failure("LOCAL_FILE_FAILED", "本地路径不可读取或变为链接，请检查后重试")
+	}
+	if f.IsDirectory {
+		if err = ensureRemoteDirectory(c, dir, f.RelativePath, true); err != nil {
+			return connectionError(err), Failure("REMOTE_PATH_FAILED", "无法建立远程目录，或路径包含链接/非目录")
+		}
+		e.file(index, func(item *File) { item.State = "success"; item.Error = nil })
+		return false, nil
+	}
+	if err = ensureRemoteDirectory(c, dir, path.Dir(f.RelativePath), true); err != nil {
+		return connectionError(err), Failure("REMOTE_PATH_FAILED", "无法建立目标父目录，或路径包含链接/非目录")
+	}
+	dir = path.Dir(target)
 	source, err := os.Open(f.LocalPath)
 	if err != nil {
 		return false, Failure("LOCAL_FILE_FAILED", "本地文件无法读取，请检查文件是否仍存在")
@@ -397,13 +385,21 @@ func (e *Engine) uploadOne(ctx context.Context, c *connection, server Server, di
 		}
 	}
 	snap, _ := e.Snapshot("")
-	temp := path.Join(dir, ".remotesend-"+snap.OperationID+"-"+f.ID+".part")
+	temp := path.Join(dir, ".remotesend-"+snap.OperationID+"-"+f.ID+"-"+NewID()+".part")
 	remote, err := c.sftp.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
 	if err != nil {
+		if connectionError(err) {
+			e.rememberCleanup(index, server, temp)
+		}
 		return connectionError(err), Failure("REMOTE_PATH_FAILED", "无法在目标目录创建上传文件，请检查写权限")
 	}
 	committed := false
+	uncertain := false
 	defer func() {
+		if uncertain {
+			e.rememberCleanup(index, server, temp)
+			return
+		}
 		if committed {
 			return
 		}
@@ -436,7 +432,8 @@ func (e *Engine) uploadOne(ctx context.Context, c *connection, server Server, di
 	e.file(index, func(f *File) { f.State = "uploading" })
 	var sent int64
 	last := time.Time{}
-	writer := contextWriter{ctx: ctx, writer: remote, progress: func(n int) {
+	digest := sha256.New()
+	writer := contextWriter{ctx: ctx, writer: io.MultiWriter(remote, digest), progress: func(n int) {
 		sent += int64(n)
 		if time.Since(last) >= 200*time.Millisecond {
 			last = time.Now()
@@ -491,6 +488,7 @@ func (e *Engine) uploadOne(ctx context.Context, c *connection, server Server, di
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
+	commitHash := hex.EncodeToString(digest.Sum(nil))
 	if overwrite {
 		if _, ok := c.sftp.HasExtension("posix-rename@openssh.com"); !ok {
 			return false, Failure("SAFE_REPLACE_UNSUPPORTED", "服务器不支持安全替换，原文件未删除")
@@ -518,11 +516,18 @@ func (e *Engine) uploadOne(ctx context.Context, c *connection, server Server, di
 	}
 	if err != nil {
 		if connectionError(err) {
+			uncertain = true
+			e.file(index, func(item *File) { item.CommitHash = commitHash; item.CommitEndpoint = serverEndpoint(server) })
 			return true, &Fault{Code: "COMMIT_UNKNOWN", Message: "提交后连接中断，结果待核实；请先检查远程文件再重试", RemotePath: target}
 		}
 		return false, Failure("REMOTE_PATH_FAILED", "提交文件失败，原有文件未预先删除")
 	}
 	committed = true
-	e.file(index, func(f *File) { f.State = "success"; f.BytesSent = strconv.FormatInt(sent, 10) })
+	e.file(index, func(f *File) {
+		f.State = "success"
+		f.CommitHash = ""
+		f.Error = nil
+		f.BytesSent = strconv.FormatInt(sent, 10)
+	})
 	return false, nil
 }

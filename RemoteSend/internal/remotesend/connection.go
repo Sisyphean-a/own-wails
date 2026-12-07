@@ -3,6 +3,7 @@ package remotesend
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -68,7 +69,10 @@ type connection struct {
 
 func (c *connection) Close() { c.stop(); c.raw.Close(); c.sftp.Close(); c.ssh.Close() }
 
-func (e *Engine) connect(ctx context.Context, server Server, override *string) (result *connection, err error) {
+func (e *Engine) connect(ctx context.Context, server Server, override *string) (*connection, error) {
+	return e.connectAuth(ctx, server, override, nil)
+}
+func (e *Engine) connectAuth(ctx context.Context, server Server, override *string, cached *ssh.AuthMethod) (result *connection, err error) {
 	secret, found, err := e.store.Secret(server)
 	if err != nil {
 		return nil, err
@@ -90,7 +94,9 @@ func (e *Engine) connect(ctx context.Context, server Server, override *string) (
 		return secret, nil
 	}
 	var auth ssh.AuthMethod
-	if server.AuthType == "password" {
+	if cached != nil && *cached != nil {
+		auth = *cached
+	} else if server.AuthType == "password" {
 		value, err := getSecret()
 		if err != nil {
 			return nil, err
@@ -114,6 +120,9 @@ func (e *Engine) connect(ctx context.Context, server Server, override *string) (
 			return nil, Failure("AUTH_FAILED", "无法解析私钥或解锁口令不正确，请检查认证信息")
 		}
 		auth = ssh.PublicKeys(signer)
+	}
+	if cached != nil {
+		*cached = auth
 	}
 	addr := net.JoinHostPort(strings.Trim(server.Host, "[]"), strconv.Itoa(server.Port))
 	conn, err := (&net.Dialer{Timeout: 30 * time.Second}).DialContext(ctx, "tcp", addr)
@@ -152,12 +161,20 @@ func (e *Engine) connect(ctx context.Context, server Server, override *string) (
 		if errors.As(err, &f) {
 			return nil, f
 		}
+		var network net.Error
+		if errors.As(err, &network) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) {
+			return nil, Failure("CONNECTION_LOST", "SSH 握手期间网络中断")
+		}
 		return nil, Failure("AUTH_FAILED", "SSH 握手或认证失败，请检查凭据、服务器与网络")
 	}
 	client := ssh.NewClient(sshConn, chans, reqs)
 	sf, err := sftp.NewClient(client)
 	if err != nil {
 		client.Close()
+		var network net.Error
+		if errors.As(err, &network) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) {
+			return nil, Failure("CONNECTION_LOST", "初始化 SFTP 时网络中断")
+		}
 		return nil, Failure("SFTP_UNAVAILABLE", "SSH 已连接但 SFTP 不可用，请检查服务器配置")
 	}
 	ok = true

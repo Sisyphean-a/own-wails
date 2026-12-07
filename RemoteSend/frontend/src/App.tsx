@@ -29,6 +29,9 @@ const labels: Record<string, string> = {
   skipped: "已跳过",
   cancelled: "已取消",
   not_sent: "未发送",
+  scanning: "正在扫描文件夹",
+  reconnecting: "网络中断，正在重连",
+  verifying: "正在核实远端提交结果",
   connecting: "正在连接",
   awaiting_input: "等待确认",
   cancelling: "正在取消",
@@ -56,6 +59,10 @@ function stateText(s: Snapshot | null) {
       : terminal(s)
         ? "目录浏览已结束"
         : (labels[s.state] ?? s.state);
+  if (s.state === "scanning")
+    return "正在扫描 · 已发现 " + s.scannedItems + " 项";
+  if (s.state === "reconnecting")
+    return `网络中断 · 第 ${s.reconnectAttempt}/${s.reconnectLimit} 次重连`;
   if (s.state === "completed") {
     const failed = s.files.filter(
       (f) => f.state === "failed" || f.state === "not_sent",
@@ -74,6 +81,41 @@ function ErrorBox({ error }: { error: Fault | null }) {
       {error.message}
     </div>
   ) : null;
+}
+function TransferProgressBar({ snapshot }: { snapshot: Snapshot }) {
+  const p = snapshot.progress;
+  const total = BigInt(p.totalBytes || "0"),
+    sent = BigInt(p.sentBytes || "0");
+  const percent =
+    total > 0n
+      ? Number((sent * 100n) / total)
+      : p.totalFiles > 0
+        ? Math.floor((p.succeededFiles * 100) / p.totalFiles)
+        : 0;
+  return (
+    <section className="transfer-progress" aria-label="整体上传进度">
+      <div className="actions">
+        <span>
+          已处理 {p.processedFiles}/{p.totalFiles} 个文件 · {p.totalDirectories}{" "}
+          个目录
+        </span>
+        <span className="mono">
+          {bytes(p.sentBytes)} / {bytes(p.totalBytes)} · {percent}%
+        </span>
+      </div>
+      <progress
+        max={100}
+        value={snapshot.state === "scanning" ? undefined : percent}
+        aria-label="已完成和当前文件的上传字节进度"
+      />
+      {snapshot.reconnectAttempt > 0 && (
+        <small className="muted">
+          本任务已重连 {snapshot.reconnectAttempt}/{snapshot.reconnectLimit}{" "}
+          次；未完成文件从头传，已成功文件保留。
+        </small>
+      )}
+    </section>
+  );
 }
 function FileList({
   files,
@@ -119,14 +161,19 @@ function FileList({
             }
           >
             <span className="file-name">
-              <strong>{f.name}</strong>
+              <strong>
+                {f.isDirectory ? "文件夹 · " : ""}
+                {f.relativePath || f.name}
+              </strong>
               <small>
                 {f.cleanupPath
                   ? "临时文件未清理"
                   : (f.error?.message ?? f.localPath)}
               </small>
             </span>
-            <span className="mono muted">{bytes(f.sizeBytes)}</span>
+            <span className="mono muted">
+              {f.isDirectory ? "目录" : bytes(f.sizeBytes)}
+            </span>
             <span className={"state " + f.state}>
               {labels[f.state] ?? f.state}
             </span>
@@ -493,7 +540,7 @@ export default function App() {
           <h1>{boot.mode === "send" ? "发送文件" : "服务器管理"}</h1>
           <p className="context">
             {boot.mode === "send"
-              ? files.length + " 个文件"
+              ? files.length + " 个文件或目录"
               : current?.name || "服务器与常用目录"}
           </p>
         </div>
@@ -601,6 +648,10 @@ export default function App() {
               </button>
             </div>
           )}
+          {operationSnapshot?.kind === "upload" &&
+            operationSnapshot.progress && (
+              <TransferProgressBar snapshot={operationSnapshot} />
+            )}
           <FileList files={files} onOpen={setDetail} />
           <footer className="footer">
             <div className="summary">

@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-func TestSkipAfterUploadAndCleanupDisconnectStopsRemainingFiles(t *testing.T) {
+func TestSkipAfterUploadAndCleanupDisconnectReconnectsRemainingFiles(t *testing.T) {
 	fixture := newSSHFixture(t)
 	store := testStore(t)
 	server := fixture.server()
@@ -71,7 +71,7 @@ complete:
 			t.Fatal("cleanup disconnect test timed out")
 		}
 	}
-	if result.State != "failed" || result.Files[0].State != "skipped" || result.Files[1].State != "not_sent" {
+	if result.State != "completed" || result.Files[0].State != "skipped" || result.Files[1].State != "success" || result.ReconnectAttempt != 1 {
 		t.Fatalf("connection failure during cleanup was ignored: %+v", result)
 	}
 	if len(result.Cleanup) != 1 {
@@ -81,8 +81,8 @@ complete:
 	if err != nil || string(b) != "external content" {
 		t.Fatal("skip modified externally created target")
 	}
-	if _, err = os.Stat(filepath.Join(remote, "next.bin")); !os.IsNotExist(err) {
-		t.Fatal("a later file was sent after disconnection")
+	if _, err = os.Stat(filepath.Join(remote, "next.bin")); err != nil {
+		t.Fatal("later file was not sent after network recovery")
 	}
 }
 

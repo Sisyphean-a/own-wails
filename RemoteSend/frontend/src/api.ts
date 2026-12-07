@@ -31,6 +31,8 @@ export interface Settings {
 }
 export interface FileItem {
   id: string;
+  relativePath: string;
+  isDirectory: boolean;
   localPath: string;
   name: string;
   sizeBytes: string | null;
@@ -52,8 +54,21 @@ export interface CleanupArtifact {
   endpoint: string;
   path: string;
 }
+export interface TransferProgress {
+  totalFiles: number;
+  totalDirectories: number;
+  processedFiles: number;
+  succeededFiles: number;
+  failedFiles: number;
+  totalBytes: string;
+  sentBytes: string;
+}
 export interface Snapshot {
   operationId: string;
+  progress: TransferProgress;
+  scannedItems: number;
+  reconnectAttempt: number;
+  reconnectLimit: number;
   kind: string;
   revision: number;
   state: string;
