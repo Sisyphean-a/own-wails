@@ -6,11 +6,15 @@
 
 - 一个 EXE 有发送、管理两种启动模式。发送进程按本次选择独立创建；只有管理模式使用当前用户的单实例锁，不能误加全应用单实例而合并上传任务。
 - 不设置开机启动、托盘或常驻任务代理。任务跟随窗口生命周期；关闭运行中的窗口需要取消确认，退出前释放连接并呈现清理残留。
-- Windows 11 新菜单使用原生 `IExplorerCommand` DLL、稀疏 MSIX 身份包和外部安装位置；传统注册表菜单不能替代该契约。缺少可信签名或真实注册证据时不能声称菜单可用。
+- 同时提供 Windows 11 新版和经典菜单入口。新版使用原生 `IExplorerCommand` DLL、稀疏 MSIX 和外部安装位置；经典入口以当前用户 shell verb 及独立 CLSID 的 InprocServer32 复用同一 DLL。经典菜单只能进程内激活，不能直接复用新版的打包 COM 代理 CLSID；两者共用选区、私有清单和发送逻辑，不引入另一套命令行逐文件启动。缺少可信签名或真实注册证据时不能声称新版入口可用。
+- 双菜单由同一安装/更新/移除事务管理；检测经典入口、归属和 DLL 位置，缺失提示修复；回滚恢复旧注册，未知来源的同名菜单或 COM 类不得覆盖。只写 RemoteSend 的注册项，不修改系统的经典/新版菜单覆盖设置，不为刷新菜单强制重启 Explorer。代表入口：[`classic.ps1`](../../../RemoteSend/internal/integration/classic.ps1)。
+- 菜单集成属于管理窗口：启动只检测，显式确认后才信任内嵌公钥并安装、更新或移除。Portable 构建将已签名 DLL/MSIX 和公钥内嵌进 EXE；目标机不需要工具链或签名私钥。私钥只留构建机，不得为实现单文件分发而打包私钥或在目标机重新签名。
+- 部署文件验证使用内嵌公钥的定点信任：由系统 SIP 校验文件内容签名，独立核对指纹、代码签名用途和有效期；构建和安装共用 [`signature.ps1`](../../../RemoteSend/internal/integration/signature.ps1)。自签名身份包注册要求 LocalMachine/TrustedPeople 公钥信任，CurrentUser/TrustedPeople 不满足 AppX 部署服务的信任要求；不能把应用内签名验证通过当作 Windows 部署通过，也不能导入系统根证书或忽略签名错误。
+- 内置部署拥有 RemoteSendPortable 目录和独立记录，不接管旧脚本/NSIS 等外部安装。检测和构建不导入任何信任；安装界面必须说明整机 TrustedPeople 影响并经用户确认和 UAC 才能导入公钥。提权只导入该公钥，部署和注册保持原登录用户；取消或失败不能继续。移除菜单保留公钥信任，不擅自影响其他用户。检测成功不等于实际菜单验收，注册/恢复失败不能隐瞒。
 - 原生层只枚举选中项、写当前用户私有清单、启动 EXE。不得在菜单构建方法中连网，也不得把 SSH 密钥或上传业务放进 Shell 代码。
 - 新包独立维护依赖与前端。Go 绑定由 Wails 生成；`frontend/wailsjs/` 不是手工接口真源。
 
-代表入口：[`main.go`](../../../RemoteSend/main.go)、[`app.go`](../../../RemoteSend/app.go)、[`shell/command.cpp`](../../../RemoteSend/shell/command.cpp)、[`AppxManifest.xml`](../../../RemoteSend/build/windows/AppxManifest.xml)。
+代表入口：[`main.go`](../../../RemoteSend/main.go)、[`app.go`](../../../RemoteSend/app.go)、[`shell/command.cpp`](../../../RemoteSend/shell/command.cpp)、[`AppxManifest.xml`](../../../RemoteSend/build/windows/AppxManifest.xml)、[`internal/integration/`](../../../RemoteSend/internal/integration/)。
 
 ## 数据与外部副作用
 

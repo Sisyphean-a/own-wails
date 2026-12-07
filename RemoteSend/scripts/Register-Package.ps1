@@ -11,6 +11,10 @@ try {
  $running = @(Get-Process -Name RemoteSend -ErrorAction SilentlyContinue | Where-Object { $_.Path -and [IO.Path]::GetDirectoryName($_.Path) -eq $directory })
  if ($running.Count -gt 0) { throw '请先关闭发送窗口和管理窗口，再继续安装或卸载。' }
  if ($Action -eq 'Check') { exit 0 }
+ . (Join-Path $PSScriptRoot 'classic.ps1')
+ $script:classicMenuOwner='RemoteSend.NsisIntegration.v1'
+ $previousClassic=Read-ClassicMenu
+ if($previousClassic.state -eq 'external'){throw '经典菜单存在其他来源的同名注册，已停止。'}
  $packageName = 'RemoteSend.Desktop'
  $packagePath = Join-Path $directory 'RemoteSend.Identity.msix'
  Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -30,11 +34,16 @@ try {
   Add-AppxPackage -Path $packagePath -ExternalLocation $directory -ErrorAction Stop
   $installed = @(Get-AppxPackage -Name $packageName | Where-Object { $_.Publisher -eq $publisher })
   if ($installed.Count -eq 0) { throw '身份包注册后无法验证。' }
+  try { Set-ClassicMenu $directory } catch { Restore-ClassicMenu $previousClassic;throw }
  } else {
   $installed = @(Get-AppxPackage -Name $packageName | Where-Object { $_.Publisher -eq $publisher })
-  foreach ($package in $installed) { Remove-AppxPackage -Package $package.PackageFullName -ErrorAction Stop }
+  try {
+   Remove-ClassicMenu
+   foreach ($package in $installed) { Remove-AppxPackage -Package $package.PackageFullName -ErrorAction Stop }
+  } catch { Restore-ClassicMenu $previousClassic;throw }
  }
- Write-Output '身份包操作已完成；若菜单缓存未刷新，请重新打开资源管理器窗口。'
+ Notify-MenuChange
+ Write-Output '新版与经典菜单操作已完成；若菜单缓存未刷新，请重新打开资源管理器窗口。'
  exit 0
 } catch {
  Write-Error $_ -ErrorAction Continue

@@ -171,6 +171,22 @@ export async function resolveDirectories(operationId: string, paths: string[]) {
 export async function closeBrowser(operationId: string) {
   return unwrap<void>(go.CloseDirectoryBrowser(operationId));
 }
+export interface IntegrationStatus {
+  state: string;
+  message: string;
+  version: string;
+  installedVersion: string;
+  directory: string;
+  certificateThumbprint: string;
+  canInstall: boolean;
+  canRemove: boolean;
+}
+export async function integrationStatus() {
+  return unwrap<IntegrationStatus>(go.GetIntegrationStatus());
+}
+export async function changeIntegration(action: "Install" | "Remove") {
+  return unwrap<void>(go.ChangeIntegration(action));
+}
 export async function chooseKey() {
   return unwrap<string>(go.SelectPrivateKey());
 }

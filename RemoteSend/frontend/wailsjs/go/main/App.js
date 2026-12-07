@@ -6,6 +6,10 @@ export function CancelOperation(arg1) {
   return window['go']['main']['App']['CancelOperation'](arg1);
 }
 
+export function ChangeIntegration(arg1) {
+  return window['go']['main']['App']['ChangeIntegration'](arg1);
+}
+
 export function CloseDirectoryBrowser(arg1) {
   return window['go']['main']['App']['CloseDirectoryBrowser'](arg1);
 }
@@ -16,6 +20,10 @@ export function Exit() {
 
 export function GetBootstrap() {
   return window['go']['main']['App']['GetBootstrap']();
+}
+
+export function GetIntegrationStatus() {
+  return window['go']['main']['App']['GetIntegrationStatus']();
 }
 
 export function GetOperationSnapshot(arg1) {

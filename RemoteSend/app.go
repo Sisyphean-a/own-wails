@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/xiakn/remotesend/internal/integration"
 	core "github.com/xiakn/remotesend/internal/remotesend"
 )
 
@@ -24,6 +25,7 @@ type App struct {
 	launch       core.Launch
 	store        *core.Store
 	engine       *core.Engine
+	integration  *integration.Service
 	dirty        bool
 	closing      bool
 	allowClose   bool
@@ -37,16 +39,25 @@ func newApp(root string, launch core.Launch) *App {
 			wruntime.EventsEmit(a.ctx, "remotesend:operation", s)
 		}
 	})
+	a.integration = integration.New(root, func(status integration.Status) {
+		if a.ctx != nil {
+			wruntime.EventsEmit(a.ctx, "remotesend:integration", status)
+		}
+	})
 	return a
 }
 func (a *App) startup(ctx context.Context) { a.ctx = ctx }
-func (a *App) shutdown(_ context.Context)  { a.engine.CancelWait() }
+func (a *App) shutdown(_ context.Context)  { a.engine.CancelWait(); a.integration.Wait() }
 func (a *App) beforeClose(_ context.Context) bool {
 	a.mu.Lock()
 	allow, dirty := a.allowClose, a.dirty
 	a.mu.Unlock()
 	if allow {
 		return false
+	}
+	if a.integration.Busy() {
+		wruntime.EventsEmit(a.ctx, "remotesend:exit-error", core.Failure("INTEGRATION_BUSY", "菜单集成正在处理，请等待完成后再关闭窗口"))
+		return true
 	}
 	if a.launch.Mode == "manage" || dirty || a.engine.Busy() {
 		wruntime.EventsEmit(a.ctx, "remotesend:close")
@@ -61,6 +72,24 @@ func (a *App) GetBootstrap() core.Result {
 		settings = core.Settings{SchemaVersion: 1, Servers: []core.Server{}}
 	}
 	return core.Success(Bootstrap{Mode: a.launch.Mode, Files: a.launch.Files, Settings: settings, ConfigError: core.AsFault(err)})
+}
+func (a *App) GetIntegrationStatus() core.Result {
+	if a.launch.Mode != "manage" {
+		return core.ResultOf(nil, core.Failure("INVALID_INPUT", "请在管理窗口检查菜单集成"))
+	}
+	status, err := a.integration.Status()
+	return core.ResultOf(status, err)
+}
+func (a *App) ChangeIntegration(action string) core.Result {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.launch.Mode != "manage" || a.closing {
+		return core.ResultOf(nil, core.Failure("INVALID_INPUT", "请在管理窗口处理菜单集成"))
+	}
+	if a.engine.Busy() {
+		return core.ResultOf(nil, core.Failure("TASK_BUSY", "请先结束当前连接或浏览操作"))
+	}
+	return core.ResultOf(nil, a.integration.Start(action))
 }
 func (a *App) GetSettings() core.Result { s, err := a.store.Read(); return core.ResultOf(s, err) }
 func (a *App) SaveSettings(input core.SaveInput) core.Result {
@@ -188,6 +217,10 @@ func (a *App) SelectPrivateKey() core.Result {
 }
 func (a *App) Exit() core.Result {
 	a.mu.Lock()
+	if a.integration.Busy() {
+		a.mu.Unlock()
+		return core.ResultOf(nil, core.Failure("INTEGRATION_BUSY", "请等待菜单集成结束再关闭窗口"))
+	}
 	if a.closing {
 		a.mu.Unlock()
 		return core.Success(nil)
@@ -196,6 +229,7 @@ func (a *App) Exit() core.Result {
 	a.mu.Unlock()
 	go func() {
 		a.engine.CancelWait()
+		a.integration.Wait()
 		snapshot, err := a.engine.Snapshot("")
 		if err == nil {
 			paths := []string{}

@@ -5,3 +5,8 @@ build/shell/
 build/shell-*/
 build/package/
 *.syso
+internal/integration/payload/*.dll
+internal/integration/payload/*.msix
+internal/integration/payload/*.cer
+internal/integration/payload/bundle.json
+build/portable-state.json

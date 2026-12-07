@@ -8,6 +8,7 @@ import {
 import { EventsOn, ClipboardSetText } from "../wailsjs/runtime/runtime";
 import * as api from "./api";
 import { Modal } from "./Modal";
+import { IntegrationPanel } from "./IntegrationPanel";
 import { DirectoryPicker, type BrowserRequest } from "./DirectoryPicker";
 import type {
   Bootstrap,
@@ -428,6 +429,9 @@ export default function App() {
           {boot.mode === "send" ? "SFTP" : "RemoteSend"}
         </span>
       </header>
+      {boot.mode === "manage" && (
+        <IntegrationPanel disabled={busy || working} />
+      )}
       {boot.mode === "send" ? (
         <>
           <section className="target-bar" aria-busy={working}>

@@ -14,6 +14,7 @@ Unicode true
  Delete "${DIR}\RemoteSendShell.dll"
  Delete "${DIR}\RemoteSend.Identity.msix"
  Delete "${DIR}\Register-Package.ps1"
+ Delete "${DIR}\classic.ps1"
  Delete "${DIR}\Uninstall.exe"
  Delete "${DIR}\.remotesend-install"
  RMDir "${DIR}"
@@ -74,6 +75,7 @@ Section "安装"
  File "${PAYLOAD}\RemoteSendShell.dll"
  File "${PAYLOAD}\RemoteSend.Identity.msix"
  File "${PAYLOAD}\Register-Package.ps1"
+ File "${PAYLOAD}\classic.ps1"
  ${If} ${Errors}
   Goto rollback
  ${EndIf}

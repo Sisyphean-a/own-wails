@@ -16,6 +16,13 @@ export function Modal({
   useEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
+    // Rule: 原生 dialog 显示后再聚焦安全操作，避免焦点落在危险确认上。
+    const initial =
+      dialog.querySelector<HTMLElement>("[autofocus]") ??
+      dialog.querySelector<HTMLElement>(
+        ".dialog-actions button:not(:disabled)",
+      );
+    initial?.focus();
     return () => dialog.close();
   }, []);
   return (

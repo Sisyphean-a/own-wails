@@ -4,11 +4,15 @@ import {remotesend} from '../models';
 
 export function CancelOperation(arg1:string):Promise<remotesend.Result>;
 
+export function ChangeIntegration(arg1:string):Promise<remotesend.Result>;
+
 export function CloseDirectoryBrowser(arg1:string):Promise<remotesend.Result>;
 
 export function Exit():Promise<remotesend.Result>;
 
 export function GetBootstrap():Promise<remotesend.Result>;
+
+export function GetIntegrationStatus():Promise<remotesend.Result>;
 
 export function GetOperationSnapshot(arg1:string):Promise<remotesend.Result>;
 

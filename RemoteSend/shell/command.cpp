@@ -21,6 +21,10 @@ const CLSID CommandID = {0x8a4c8442,
                          0x356c,
                          0x4ebb,
                          {0xb8, 0x11, 0x21, 0x99, 0x44, 0x21, 0x04, 0x61}};
+const CLSID ClassicCommandID = {0xe55b32ad,
+                                0x9765,
+                                0x45ec,
+                                {0x98, 0x31, 0x55, 0x09, 0x5c, 0x12, 0xcf, 0xb9}};
 struct Failure {
   HRESULT hr;
   std::wstring message;
@@ -212,17 +216,17 @@ void Send(IShellItemArray *items) {
 }
 class Command final
     : public RuntimeClass<RuntimeClassFlags<ClassicCom>, IExplorerCommand> {
+  CLSID classID;
 public:
-  Command() { ++objects; }
+  explicit Command(REFCLSID id) : classID(id) { ++objects; }
   ~Command() { --objects; }
   IFACEMETHODIMP GetTitle(IShellItemArray *, LPWSTR *output) override {
     return SHStrDupW(L"发送到远程服务器", output);
   }
   IFACEMETHODIMP GetIcon(IShellItemArray *, LPWSTR *output) override {
     try {
-      auto p =
-          std::filesystem::path(ModulePath()).parent_path() / L"RemoteSend.exe";
-      return SHStrDupW((p.wstring() + L",0").c_str(), output);
+      // Rule: 菜单单独使用透明多尺寸图标，避免应用底板压缩小图标的可见面积。
+      return SHStrDupW((ModulePath() + L",-101").c_str(), output);
     } catch (...) {
       return E_FAIL;
     }
@@ -233,7 +237,7 @@ public:
   IFACEMETHODIMP GetCanonicalName(GUID *output) override {
     if (!output)
       return E_POINTER;
-    *output = CommandID;
+    *output = classID;
     return S_OK;
   }
   IFACEMETHODIMP GetState(IShellItemArray *items, BOOL,
@@ -273,8 +277,9 @@ public:
 };
 class Factory final
     : public RuntimeClass<RuntimeClassFlags<ClassicCom>, IClassFactory> {
+  CLSID classID;
 public:
-  Factory() { ++objects; }
+  explicit Factory(REFCLSID id) : classID(id) { ++objects; }
   ~Factory() { --objects; }
   IFACEMETHODIMP CreateInstance(IUnknown *outer, REFIID iid,
                                 void **output) override {
@@ -283,7 +288,7 @@ public:
     *output = nullptr;
     if (outer)
       return CLASS_E_NOAGGREGATION;
-    auto command = Make<Command>();
+    auto command = Make<Command>(classID);
     return command ? command.CopyTo(iid, output) : E_OUTOFMEMORY;
   }
   IFACEMETHODIMP LockServer(BOOL lock) override {
@@ -306,9 +311,9 @@ STDAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **value) {
   if (!value)
     return E_POINTER;
   *value = nullptr;
-  if (clsid != CommandID)
+  if (clsid != CommandID && clsid != ClassicCommandID)
     return CLASS_E_CLASSNOTAVAILABLE;
-  auto factory = Make<Factory>();
+  auto factory = Make<Factory>(clsid);
   return factory ? factory.CopyTo(iid, value) : E_OUTOFMEMORY;
 }
 STDAPI DllCanUnloadNow() { return objects == 0 && locks == 0 ? S_OK : S_FALSE; }

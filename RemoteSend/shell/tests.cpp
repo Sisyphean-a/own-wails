@@ -85,14 +85,16 @@ int wmain(int argc, wchar_t **argv) {
         GetProcAddress(library.value, "DllCanUnloadNow"));
     if (!getClass || !canUnload || canUnload() != S_OK)
       throw std::runtime_error("invalid COM exports");
-    {
+    CLSID classicID{};
+    Check(CLSIDFromString(L"{E55B32AD-9765-45EC-9831-55095C12CFB9}", &classicID));
+    for (const auto &id : {classID, classicID}) {
       ComPtr<IClassFactory> factory;
-      Check(getClass(classID, IID_PPV_ARGS(&factory)));
+      Check(getClass(id, IID_PPV_ARGS(&factory)));
       ComPtr<IExplorerCommand> command;
       Check(factory->CreateInstance(nullptr, IID_PPV_ARGS(&command)));
       CLSID canonical{};
       Check(command->GetCanonicalName(&canonical));
-      if (canonical != verbID)
+      if (canonical != id)
         throw std::runtime_error("canonical CLSID differs");
       if (canUnload() != S_FALSE)
         throw std::runtime_error("live COM object can be unloaded");

@@ -817,6 +817,36 @@ dialog.directory-picker[open] {
 .directory-picker .dialog-actions > span {
   margin-right: auto;
 }
+.integration-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.integration-status {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.integration-status strong {
+  font-weight: 600;
+}
+.integration-status > span {
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+}
+.integration-status small {
+  color: var(--weak);
+}
+.integration-bar .actions {
+  flex: none;
+}
 @media (max-width: 900px) {
   .sidebar {
     width: 240px;
