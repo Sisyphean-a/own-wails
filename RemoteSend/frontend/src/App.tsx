@@ -6,12 +6,14 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { EventsOn, ClipboardSetText } from "../wailsjs/runtime/runtime";
+import { ClipboardSetText } from "../wailsjs/runtime/runtime";
 import * as api from "./api";
 import { Modal } from "./Modal";
 import { PrivateKeyField } from "./PrivateKeyField";
 import { IntegrationPanel } from "./IntegrationPanel";
-import { DirectoryPicker, type BrowserRequest } from "./DirectoryPicker";
+import { DirectoryPicker } from "./DirectoryPicker";
+import { terminal } from "./operations";
+import { useOperations } from "./useOperations";
 import type {
   Bootstrap,
   Settings,
@@ -38,8 +40,6 @@ const labels: Record<string, string> = {
   cancelling: "正在取消",
   completed: "处理结束",
 };
-const terminal = (s?: Snapshot | null) =>
-  !!s && ["completed", "failed", "cancelled"].includes(s.state);
 const clone = <T,>(v: T): T => structuredClone(v);
 function bytes(value: string | null) {
   if (value === null) return "—";
@@ -214,10 +214,6 @@ export default function App() {
     schemaVersion: 1,
     servers: [],
   });
-  const [operationSnapshot, setOperationSnapshot] = useState<Snapshot | null>(
-    null,
-  );
-  const [browserSnapshot, setBrowserSnapshot] = useState<Snapshot | null>(null);
   const [selectionError, setSelectionError] = useState<Fault | null>(null);
   const remembered = useRef<api.SendSelection>({
     schemaVersion: 1,
@@ -234,21 +230,39 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [dirty, setDirty] = useState(false);
   const [secrets, setSecrets] = useState<Record<string, SecretChange>>({});
-  const [closeDialog, setCloseDialog] = useState(false);
   const [switchTo, setSwitchTo] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [detail, setDetail] = useState<FileItem | null>(null);
   const [cleanupDialog, setCleanupDialog] = useState(false);
   const [cleanupCopyError, setCleanupCopyError] = useState<Fault | null>(null);
-  const [dismissedChallenge, setDismissedChallenge] = useState("");
-  const [secretInput, setSecretInput] = useState("");
   const [trustDialog, setTrustDialog] = useState(false);
-  const [browserRequest, setBrowserRequest] = useState<BrowserRequest | null>(
-    null,
-  );
-  const snapshot = browserRequest ? browserSnapshot : operationSnapshot;
-  const busy =
-    !!browserRequest || (!!operationSnapshot && !terminal(operationSnapshot));
+  const {
+    operationSnapshot, browserSnapshot, browserRequest, snapshot, busy,
+    dismissedChallenge, secretInput, closeDialog, operations,
+  } = useOperations({
+    dirty,
+    onBootstrap: (b) => {
+      setBoot(b);
+      setSettings(b.settings);
+      setBaseline(clone(b.settings));
+      setSelected(b.settings.servers[0]?.id ?? "");
+      remembered.current = b.sendSelection;
+      setSelectionError(b.selectionError);
+      const previous = b.settings.servers.find(
+        (s) => s.id === b.sendSelection.lastServerId,
+      );
+      if (b.mode === "send" && previous) {
+        setServerId(previous.id);
+        setDirectory(directoryFor(previous, b.sendSelection));
+      }
+      setError(b.configError);
+    },
+    beforeExit: () => rememberTarget(serverId, directory),
+    onError: setError,
+  });
+  const {
+    run: runOperation, setDismissedChallenge, setSecretInput, setCloseDialog,
+  } = operations;
   const files = useMemo(() =>
     operationSnapshot?.kind === "upload"
       ? operationSnapshot.files
@@ -261,17 +275,6 @@ export default function App() {
   const target = settings.servers.find((s) => s.id === serverId);
   const refs = useRef({ busy, dirty, serverId, directory });
   refs.current = { busy, dirty, serverId, directory };
-  const apply = useCallback(
-    (incoming: Snapshot) =>
-      (incoming.kind === "browse" ? setBrowserSnapshot : setOperationSnapshot)(
-        (old) =>
-          old?.operationId === incoming.operationId &&
-          old.revision > incoming.revision
-            ? old
-            : incoming,
-      ),
-    [],
-  );
   const refresh = useCallback(async () => {
     if (refs.current.busy) return;
     try {
@@ -287,53 +290,6 @@ export default function App() {
     }
   }, []);
   useEffect(() => {
-    let alive = true;
-    let offOperation = () => {};
-    let offClose = () => {};
-    let offExitError = () => {};
-    (async () => {
-      try {
-        const b = await api.bootstrap();
-        if (!alive) return;
-        setBoot(b);
-        setSettings(b.settings);
-        setBaseline(clone(b.settings));
-        setSelected(b.settings.servers[0]?.id ?? "");
-        remembered.current = b.sendSelection;
-        setSelectionError(b.selectionError);
-        const previous = b.settings.servers.find(
-          (s) => s.id === b.sendSelection.lastServerId,
-        );
-        if (b.mode === "send" && previous) {
-          setServerId(previous.id);
-          setDirectory(directoryFor(previous, b.sendSelection));
-        }
-        setError(b.configError);
-        offOperation = EventsOn("remotesend:operation", (s: Snapshot) => {
-          if (alive) apply(s);
-        });
-        offClose = EventsOn("remotesend:close", () => {
-          if (refs.current.busy || refs.current.dirty) setCloseDialog(true);
-          else
-            void rememberTarget(refs.current.serverId, refs.current.directory)
-              .then(() => api.exit())
-              .catch((e) => setError(api.fault(e)));
-        });
-        offExitError = EventsOn("remotesend:exit-error", (fault: Fault) => {
-          if (alive) setError(fault);
-        });
-      } catch (e) {
-        if (alive) setError(api.fault(e));
-      }
-    })();
-    return () => {
-      alive = false;
-      offOperation();
-      offClose();
-      offExitError();
-    };
-  }, [apply]);
-  useEffect(() => {
     if (boot?.mode !== "send") return;
     const onFocus = () => {
       void refresh();
@@ -344,9 +300,6 @@ export default function App() {
   useEffect(() => {
     if (boot) void api.dirty(dirty).catch((e) => setError(api.fault(e)));
   }, [boot, dirty]);
-  useEffect(() => {
-    setSecretInput("");
-  }, [snapshot?.challenge?.id]);
   useEffect(() => {
     if (working || !error?.field) return;
     const input =
@@ -441,57 +394,28 @@ export default function App() {
   function openSendDirectoryPicker() {
     if (!target || busy || working) return;
     setError(null);
-    setBrowserSnapshot(null);
-    const opened = api.openBrowser(target, null).then((s) => {
-      apply(s);
-      return s;
-    });
-    setBrowserRequest({
-      serverId: target.id,
-      serverName: target.name,
-      initialPath: directory,
-      opened,
-    });
+    operations.openBrowser(target, null, { initialPath: directory });
   }
   function openDirectoryPicker() {
     if (!current || busy || working) return;
-    setBrowserSnapshot(null);
     setError(null);
-    const secret =
-      secrets[current.id]?.operation === "set"
-        ? secrets[current.id].value
-        : null;
-    const opened = api.openBrowser(current, secret).then((s) => {
-      apply(s);
-      return s;
-    });
-    setBrowserRequest({
-      serverId: current.id,
-      serverName: current.name,
-      opened,
-    });
+    const secret = secrets[current.id]?.operation === "set"
+      ? secrets[current.id].value : null;
+    operations.openBrowser(current, secret, { preserveError: true });
   }
   async function begin() {
     await run(async () => {
       await rememberTarget(serverId, directory);
-      const s = await api.start(
-        serverId,
-        directory,
-        boot!.files.map((f) => f.id),
-        followDirectoryLinks,
-      );
-      apply(s);
+      await runOperation(() => api.start(
+        serverId, directory, boot!.files.map((f) => f.id), followDirectoryLinks,
+      ));
     });
   }
   async function answer(decision: string) {
-    if (!snapshot?.challenge) return;
-    await run(async () => {
-      await api.answer(snapshot, decision, secretInput);
-      setSecretInput("");
-    });
+    await run(() => operations.answer(decision));
   }
   async function stop() {
-    if (snapshot) await run(() => api.cancel(snapshot.operationId));
+    await run(operations.cancel);
   }
   const fieldError = (field: string) =>
     error?.field === field || error?.field?.endsWith("." + field)
@@ -707,7 +631,7 @@ export default function App() {
                       className="primary"
                       disabled={working}
                       onClick={() =>
-                        void run(async () => apply(await api.retry()))
+                        void run(() => runOperation(api.retry))
                       }
                     >
                       重试未成功文件
@@ -1078,8 +1002,8 @@ export default function App() {
                       disabled={busy || working}
                       onClick={() =>
                         void run(async () =>
-                          apply(
-                            await api.test(
+                          runOperation(() =>
+                            api.test(
                               current,
                               secrets[current.id]?.operation === "set"
                                 ? secrets[current.id].value
@@ -1160,13 +1084,8 @@ export default function App() {
           mode={boot.mode === "send" ? "single" : "multiple"}
           snapshot={browserSnapshot}
           onResumeChallenge={() => setDismissedChallenge("")}
-          onError={setError}
-          onDismiss={() => {
-            if (boot.mode === "manage" && browserSnapshot?.error)
-              setOperationSnapshot(browserSnapshot);
-            setBrowserRequest(null);
-          }}
-          onAdd={(directories) => {
+          onClose={(directories) => operations.dismissBrowser(() => {
+            if (!directories) return;
             if (boot.mode === "send") {
               if (browserRequest.serverId === serverId && directories[0])
                 chooseDirectory(directories[0].path);
@@ -1202,7 +1121,7 @@ export default function App() {
               }));
               setDirty(true);
             }
-          }}
+          })}
         />
       )}
       {cleanupDialog && snapshot && (
@@ -1549,8 +1468,8 @@ export default function App() {
               onClick={() =>
                 void run(async () => {
                   const d = snapshot.error!.details!;
-                  apply(
-                    await api.trust(
+                  await runOperation(() =>
+                    api.trust(
                       snapshot.serverId,
                       d.oldFingerprint,
                       d.newFingerprint,

@@ -3,30 +3,22 @@ import * as api from "./api";
 import type { Directory, DirectoryPage, Fault, Snapshot } from "./api";
 import { Modal } from "./Modal";
 
-export interface BrowserRequest {
-  serverId: string;
-  serverName: string;
-  initialPath?: string;
-  opened: Promise<Snapshot>;
-}
+import type { BrowserRequest } from "./operations";
+
 export function DirectoryPicker({
   request,
   mode = "multiple",
   snapshot,
-  onAdd,
-  onDismiss,
-  onError,
+  onClose,
   onResumeChallenge,
 }: {
   request: BrowserRequest;
   mode?: "single" | "multiple";
   snapshot: Snapshot | null;
-  onAdd: (directories: Directory[]) => void;
-  onDismiss: () => void;
-  onError: (fault: Fault) => void;
+  onClose: (directories?: Directory[]) => Promise<void>;
   onResumeChallenge: () => void;
 }) {
-  const [operationId, setOperationId] = useState("");
+  const operationId = request.operationId;
   const [page, setPage] = useState<DirectoryPage | null>(null);
   const [jump, setJump] = useState("");
   const [basket, setBasket] = useState<Directory[]>([]);
@@ -40,71 +32,28 @@ export function DirectoryPicker({
   const [listHeight, setListHeight] = useState(240);
   const list = useRef<HTMLDivElement>(null);
   const alive = useRef(false);
-  const closePromise = useRef<Promise<void> | null>(null);
+  const closeRequested = useRef(false);
   const initialized = useRef(false);
-  const callbacks = useRef({ onError, onDismiss });
-  callbacks.current = { onError, onDismiss };
   const own = snapshot?.operationId === operationId ? snapshot : null;
   const ready = own?.state === "browsing";
-  const closeConnection = useCallback(() => {
-    if (!closePromise.current) {
-      // Rule: 初始化失败没有创建会话，不应阻止用户关闭错误界面。
-      closePromise.current = request.opened
-        .then(
-          (s) => api.closeBrowser(s.operationId),
-          () => undefined,
-        )
-        .catch((e) => {
-          const fault = api.fault(e);
-          if (fault.code !== "BROWSER_CLOSED") {
-            closePromise.current = null;
-            throw fault;
-          }
-        });
-    }
-    return closePromise.current;
-  }, [request.opened]);
   useEffect(() => {
     alive.current = true;
-    request.opened
-      .then((s) => {
-        if (alive.current) setOperationId(s.operationId);
-      })
-      .catch((e) => {
-        if (alive.current) setError(api.fault(e));
-      });
-    const unload = () => {
-      void closeConnection().catch((e) =>
-        callbacks.current.onError(api.fault(e)),
-      );
-    };
-    window.addEventListener("pagehide", unload);
-    return () => {
-      alive.current = false;
-      window.removeEventListener("pagehide", unload);
-      // Rule: StrictMode 的同轮重挂载不关闭真实会话；实际卸载必须释放连接。
-      queueMicrotask(() => {
-        if (!alive.current)
-          void closeConnection().catch((e) =>
-            callbacks.current.onError(api.fault(e)),
-          );
-      });
-    };
-  }, [request.opened, closeConnection]);
+    return () => { alive.current = false; };
+  }, []);
   const navigate = useCallback(
     async (path: string) => {
-      if (!operationId || closePromise.current) return;
+      if (!operationId || closeRequested.current) return;
       setPending(true);
       setError(null);
       try {
         const next = await api.readDirectory(operationId, path);
-        if (!alive.current || closePromise.current) return;
+        if (!alive.current || closeRequested.current) return;
         setPage(next);
         setJump(next.path);
         setScrollTop(0);
         if (list.current) list.current.scrollTop = 0;
       } catch (e) {
-        if (alive.current && !closePromise.current) setError(api.fault(e));
+        if (alive.current && !closeRequested.current) setError(api.fault(e));
       } finally {
         if (alive.current) setPending(false);
       }
@@ -131,11 +80,12 @@ export function DirectoryPicker({
   async function dismiss() {
     if (closing) return;
     setClosing(true);
+    closeRequested.current = true;
     try {
-      await closeConnection();
-      callbacks.current.onDismiss();
+      await onClose();
     } catch (e) {
       setError(api.fault(e));
+      closeRequested.current = false;
       setClosing(false);
     }
   }
@@ -150,7 +100,7 @@ export function DirectoryPicker({
     setError(null);
     try {
       const directories = await api.resolveDirectories(operationId, [path]);
-      if (alive.current && !closePromise.current) {
+      if (alive.current && !closeRequested.current) {
         if (directories[0])
           setResolvedPaths((old) => ({ ...old, [path]: directories[0].path }));
         setBasket((old) => [
@@ -159,7 +109,7 @@ export function DirectoryPicker({
         ]);
       }
     } catch (e) {
-      if (alive.current && !closePromise.current) setError(api.fault(e));
+      if (alive.current && !closeRequested.current) setError(api.fault(e));
     } finally {
       if (alive.current) setPending(false);
     }
@@ -172,19 +122,17 @@ export function DirectoryPicker({
         operationId,
         mode === "single" ? [current] : basket.map((d) => d.path),
       );
-      await closeConnection();
-      if (alive.current) {
-        onAdd(directories);
-        onDismiss();
-      }
+      closeRequested.current = true;
+      await onClose(directories);
     } catch (e) {
+      closeRequested.current = false;
       if (alive.current) setError(api.fault(e));
     } finally {
       if (alive.current) setPending(false);
     }
   }
   const current = page?.path ?? own?.browser?.path ?? "";
-  const visibleError = error ?? own?.error ?? null;
+  const visibleError = error ?? request.error ?? own?.error ?? null;
   const entries = page?.entries ?? [];
   const virtual = entries.length > 200;
   const start = virtual ? Math.max(0, Math.floor(scrollTop / 40) - 4) : 0;

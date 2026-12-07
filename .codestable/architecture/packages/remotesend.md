@@ -16,6 +16,11 @@
 
 代表入口：[`main.go`](../../../RemoteSend/main.go)、[`app.go`](../../../RemoteSend/app.go)、[`shell/command.cpp`](../../../RemoteSend/shell/command.cpp)、[`AppxManifest.xml`](../../../RemoteSend/build/windows/AppxManifest.xml)、[`internal/integration/`](../../../RemoteSend/internal/integration/)。
 
+## 内部职责
+
+- 前端 [`operations.ts`](../../../RemoteSend/frontend/src/operations.ts) 统一拥有上传/浏览快照路由、同一操作的版本比较、当前挑战、浏览打开/释放与关闭失败重试；[`useOperations.ts`](../../../RemoteSend/frontend/src/useOperations.ts) 负责 Wails 订阅、窗口关闭通知和页面生命周期释放。`App.tsx` 只组合表单与用户动作，`DirectoryPicker.tsx` 只维护目录展示和选择；不能把浏览连接的释放顺序重新交回页面组件。
+- [`transfer.go`](../../../RemoteSend/internal/remotesend/transfer.go) 拥有任务生命周期与挑战；[`batch.go`](../../../RemoteSend/internal/remotesend/batch.go) 只负责逐项调度、连接复用及重连预算；[`commit.go`](../../../RemoteSend/internal/remotesend/commit.go) 集中单文件安全提交、未知提交的只读核实、重试证据恢复及清理记录更新。提交证据是 `File` 的私有按值状态，不能泄漏到批量调度或 Wails 契约；本地来源身份与链接授权仍由 `local_source.go` 独立负责。
+
 ## 数据与外部副作用
 
 - 配置与凭据分开：普通配置不能包含密码或私钥口令，Windows 凭据读取结果不能回传到页面；凭据/配置跨存储更新失败要恢复旧值或明确暴露部分失败。
@@ -23,7 +28,7 @@
 - 主机信任属于本应用自己的记录；未知主机需要确认，已知指纹变化必须阻止连接并通过管理操作重新核对，不能添加忽略校验的降级。
 - 文件夹在发送开始后异步扫描，保留顶层名称、相对路径和空目录，重叠逻辑选区去重；不同别名指向同一目录仍各自保留，不能按物理目标全局去重而丢失选区结构。只按需创建/复用目录，不删除远端额外内容；取消保留已成功文件和新建目录，不承诺整批事务。代表入口：[`scan.go`](../../../RemoteSend/internal/remotesend/scan.go)。
 - 本地目录链接默认拒绝，发送窗口的 followDirectoryLinks 只授权本次任务扫描目录联接/目录符号链接，扫描后通过 local_links 挑战统一展示 LocalLinks 的实际位置与选区外标记；用户确认后才认证/连接/写入。链接上传为普通内容并保留逻辑名称，不创建远端链接，不保存授权；文件符号链接和其他重解析点仍拒绝，普通文件硬链接不保留链接关系。远端子目录始终逐级 Lstat，不能沿链接写入。
-- 本地来源解析涵盖父级和链接目标中的链接，按活动目录文件标识检测循环；扫描固定规范位置、卷/文件标识和链接映射，读取从实际句柄核对位置与标识，目录句柄枚举，上传前及链接文件提交前重检。失效/改向/替换明确失败；手动或网络重试不得重新授权新目标，重新右键才重新扫描与确认。该保护避免误传其他位置，不承诺文件系统快照；普通文件仍检查上传前后大小和时间。代表入口：[`local_source.go`](../../../RemoteSend/internal/remotesend/local_source.go)、[`transfer.go`](../../../RemoteSend/internal/remotesend/transfer.go)。
+- 本地来源解析涵盖父级和链接目标中的链接，按活动目录文件标识检测循环；扫描固定规范位置、卷/文件标识和链接映射，读取从实际句柄核对位置与标识，目录句柄枚举，上传前及链接文件提交前重检。失效/改向/替换明确失败；手动或网络重试不得重新授权新目标，重新右键才重新扫描与确认。该保护避免误传其他位置，不承诺文件系统快照；普通文件仍检查上传前后大小和时间。代表入口：[`local_source.go`](../../../RemoteSend/internal/remotesend/local_source.go)、[`commit.go`](../../../RemoteSend/internal/remotesend/commit.go)。
 - 上传仍以逐项结果为单位并顺序复用连接。每个任务的网络重连预算为 3 次（1/2/4 秒，可取消），只恢复未完成项，从文件头重传；已成功和跳过项不能重发。认证、身份、权限错误不重试，不切换协议；目录浏览不纳入自动恢复。认证材料仅在本次上传任务内存中复用，结束即释放。代表入口：[`batch.go`](../../../RemoteSend/internal/remotesend/batch.go)。
 - 提交回包丢失保留本次内容 SHA-256 与可能残留的随机临时位置；重连后只读核对目标类型、大小、摘要和临时文件消失，匹配才确认成功。不能仅凭大小认定成功，不能为核实结果创建目录或盲目重写未知提交。无法确认时保持 COMMIT_UNKNOWN；只协调可识别的本应用任务，不承诺与其他客户端全局隔离。
 - 未确认清理的远程副作用由窗口级列表持有，不能随重试或单文件结果替换而丢失原端点；退出前仍需呈现；不单独为历史残留自动重连清理，不做后台历史任务。
@@ -32,7 +37,7 @@
 - 发送位置独立记忆上次服务器及每个服务器的目录，不修改常用目录表单或保存秘密。使用与配置相同的跨进程锁，锁内重读合并并原子替换，不能用单窗口旧快照覆盖其他目标的选择；损坏记录不静默覆盖。恢复先验证服务器仍存在，历史目录优先于默认目录，不自动连接或发送。代表入口：[`selection.go`](../../../RemoteSend/internal/remotesend/selection.go)。
 - 当前用户会话内的目标锁只协调可识别为相同连接与路径的本应用任务，不代表跨账号、路径别名、其他客户端或远端物理文件的全局锁。
 
-所有者：[`internal/remotesend/config.go`](../../../RemoteSend/internal/remotesend/config.go)、[`connection.go`](../../../RemoteSend/internal/remotesend/connection.go)、[`browser.go`](../../../RemoteSend/internal/remotesend/browser.go)、[`transfer.go`](../../../RemoteSend/internal/remotesend/transfer.go)、[`platform_windows.go`](../../../RemoteSend/internal/remotesend/platform_windows.go)。这些规则用于防止把便捷发送工具扩成驻留同步服务，或为兼容服务器而牺牲远程旧文件与认证安全；普通字段和状态定义直接以代码为准。
+所有者：[`internal/remotesend/config.go`](../../../RemoteSend/internal/remotesend/config.go)、[`connection.go`](../../../RemoteSend/internal/remotesend/connection.go)、[`browser.go`](../../../RemoteSend/internal/remotesend/browser.go)、[`commit.go`](../../../RemoteSend/internal/remotesend/commit.go)、[`platform_windows.go`](../../../RemoteSend/internal/remotesend/platform_windows.go)。这些规则用于防止把便捷发送工具扩成驻留同步服务，或为兼容服务器而牺牲远程旧文件与认证安全；普通字段和状态定义直接以代码为准。
 
 ## 验证边界
 

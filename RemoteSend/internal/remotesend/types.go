@@ -78,20 +78,19 @@ type TestInput struct {
 	Secret *string `json:"secret"`
 }
 type File struct {
-	source         *localSource
-	ID             string  `json:"id"`
-	RelativePath   string  `json:"relativePath"`
-	IsDirectory    bool    `json:"isDirectory"`
-	CommitHash     string  `json:"-"`
-	CommitEndpoint string  `json:"-"`
-	LocalPath      string  `json:"localPath"`
-	Name           string  `json:"name"`
-	SizeBytes      *string `json:"sizeBytes"`
-	State          string  `json:"state"`
-	BytesSent      string  `json:"bytesSent"`
-	RemotePath     string  `json:"remotePath"`
-	Error          *Fault  `json:"error"`
-	CleanupPath    string  `json:"cleanupPath"`
+	source       *localSource
+	ID           string `json:"id"`
+	RelativePath string `json:"relativePath"`
+	IsDirectory  bool   `json:"isDirectory"`
+	commit       commitEvidence
+	LocalPath    string  `json:"localPath"`
+	Name         string  `json:"name"`
+	SizeBytes    *string `json:"sizeBytes"`
+	State        string  `json:"state"`
+	BytesSent    string  `json:"bytesSent"`
+	RemotePath   string  `json:"remotePath"`
+	Error        *Fault  `json:"error"`
+	CleanupPath  string  `json:"cleanupPath"`
 }
 
 func MakeFile(p string) File {
