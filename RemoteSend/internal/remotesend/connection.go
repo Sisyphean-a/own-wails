@@ -20,9 +20,10 @@ import (
 // Rule: 用户确认期间暂停空闲超时；取消仍有固定截止时间。
 type deadlineConn struct {
 	net.Conn
-	mu     sync.Mutex
-	paused bool
-	cutoff time.Time
+	mu        sync.Mutex
+	cleanupMu sync.Mutex
+	paused    bool
+	cutoff    time.Time
 }
 
 func (c *deadlineConn) due() time.Time {

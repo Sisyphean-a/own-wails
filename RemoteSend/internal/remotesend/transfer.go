@@ -4,22 +4,31 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 )
 
 type Engine struct {
-	mu         sync.Mutex
-	store      *Store
-	snapshot   Snapshot
-	running    bool
-	closed     bool
-	browser    *directorySession
-	idleUpload *connection
-	idleServer Server
-	cleanup    []CleanupArtifact
-	cancel     context.CancelFunc
-	done       chan struct{}
-	pending    chan Answer
-	emit       func(Snapshot)
+	mu                sync.Mutex
+	askMu             sync.Mutex
+	progress          progressTotals
+	dirtyFiles        map[int]struct{}
+	fileTimer         *time.Timer
+	events            []Snapshot
+	emitting          bool
+	publishedRevision uint64
+	earlyProgress     bool
+	store             *Store
+	snapshot          Snapshot
+	running           bool
+	closed            bool
+	browser           *directorySession
+	idleUpload        *connection
+	idleServer        Server
+	cleanup           []CleanupArtifact
+	cancel            context.CancelFunc
+	done              chan struct{}
+	pending           chan Answer
+	emit              func(Snapshot)
 }
 
 func NewEngine(store *Store, emit func(Snapshot)) *Engine { return &Engine{store: store, emit: emit} }
@@ -29,7 +38,7 @@ func (e *Engine) copyLocked() Snapshot {
 	s.Cleanup = append([]CleanupArtifact{}, e.cleanup...)
 	s.LocalLinks = append([]LocalLink{}, s.LocalLinks...)
 	if s.Kind == "upload" {
-		s.Progress = transferProgress(s.Files)
+		s.Progress = e.progress.snapshot()
 	}
 	return s
 }
@@ -45,11 +54,14 @@ func (e *Engine) Busy() bool { e.mu.Lock(); defer e.mu.Unlock(); return e.runnin
 func (e *Engine) change(fn func(*Snapshot)) {
 	e.mu.Lock()
 	fn(&e.snapshot)
+	if e.snapshot.Challenge != nil && e.snapshot.State != "cancelling" {
+		e.snapshot.State = "awaiting_input"
+	}
 	e.snapshot.Revision++
-	s := e.copyLocked()
+	drain := e.enqueueLocked(false)
 	e.mu.Unlock()
-	if e.emit != nil {
-		e.emit(s)
+	if drain {
+		e.drainEvents()
 	}
 }
 func (e *Engine) begin(kind string, server Server, dir string, files []File, work func(context.Context) error) (Snapshot, error) {
@@ -68,8 +80,15 @@ func (e *Engine) begin(kind string, server Server, dir string, files []File, wor
 	e.done = done
 	e.running = true
 	e.snapshot = Snapshot{OperationID: NewID(), Kind: kind, Revision: 1, State: "connecting", ServerID: server.ID, ServerName: server.Name, RemoteDirectory: dir, Files: append([]File{}, files...)}
+	e.progress.reset(files)
+	e.publishedRevision = 0
+	e.earlyProgress = false
 	initial := e.copyLocked()
+	drain := e.enqueueLocked(true)
 	e.mu.Unlock()
+	if drain {
+		e.drainEvents()
+	}
 	go func() {
 		err := work(ctx)
 		cancelled := errors.Is(err, context.Canceled) || ctx.Err() != nil
@@ -98,11 +117,12 @@ func (e *Engine) begin(kind string, server Server, dir string, files []File, wor
 		e.pending = nil
 		e.snapshot.Revision++
 		e.running = false
-		final := e.copyLocked()
+		e.progress.reset(e.snapshot.Files)
+		drain := e.enqueueLocked(true)
 		e.mu.Unlock()
 		cancel()
-		if e.emit != nil {
-			e.emit(final)
+		if drain {
+			e.drainEvents()
 		}
 		close(done)
 	}()
@@ -188,13 +208,13 @@ func (e *Engine) Cancel(id string) error {
 	e.idleServer = Server{}
 	e.snapshot.State = "cancelling"
 	e.snapshot.Revision++
-	s := e.copyLocked()
+	drain := e.enqueueLocked(false)
 	e.mu.Unlock()
 	if idle != nil {
 		idle.Close()
 	}
-	if e.emit != nil {
-		e.emit(s)
+	if drain {
+		e.drainEvents()
 	}
 	return nil
 }
@@ -238,6 +258,11 @@ func (e *Engine) Resolve(a Answer) error {
 	return nil
 }
 func (e *Engine) ask(ctx context.Context, kind, title, message string, details map[string]string, raw *deadlineConn) (Answer, error) {
+	e.askMu.Lock()
+	defer e.askMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return Answer{}, err
+	}
 	if raw != nil {
 		raw.pause(true)
 		defer raw.pause(false)
@@ -249,10 +274,10 @@ func (e *Engine) ask(ctx context.Context, kind, title, message string, details m
 	e.snapshot.Challenge = &Challenge{ID: NewID(), Kind: kind, Title: title, Message: message, Details: details}
 	e.snapshot.State = "awaiting_input"
 	e.snapshot.Revision++
-	s := e.copyLocked()
+	drain := e.enqueueLocked(false)
 	e.mu.Unlock()
-	if e.emit != nil {
-		e.emit(s)
+	if drain {
+		e.drainEvents()
 	}
 	var answer Answer
 	var err error
@@ -275,4 +300,3 @@ func (e *Engine) ask(ctx context.Context, kind, title, message string, details m
 	e.mu.Unlock()
 	return answer, err
 }
-func (e *Engine) file(index int, fn func(*File)) { e.change(func(s *Snapshot) { fn(&s.Files[index]) }) }

@@ -2,23 +2,119 @@ package remotesend
 
 import (
 	"context"
+	"errors"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 )
 
-const reconnectLimit = 3
+const (
+	reconnectLimit = 3
+	smallFileLimit = 256 * 1024
+	fileWorkers    = 4
+)
+
+func fileSize(f File) int64 {
+	if f.SizeBytes == nil {
+		return 0
+	}
+	size, _ := strconv.ParseInt(*f.SizeBytes, 10, 64)
+	return size
+}
+
+// Rule: 只合并相邻小文件；目录、大文件和同名目标形成顺序边界。
+func uploadGroups(files []File) [][]int {
+	var groups [][]int
+	var group []int
+	flush := func() {
+		if len(group) > 0 {
+			groups = append(groups, group)
+			group = nil
+		}
+	}
+	for i, f := range files {
+		if f.State != "pending" {
+			continue
+		}
+		if f.IsDirectory || fileSize(f) > smallFileLimit {
+			flush()
+			groups = append(groups, []int{i})
+			continue
+		}
+		for _, previous := range group {
+			if strings.EqualFold(files[previous].RelativePath, f.RelativePath) {
+				flush()
+				break
+			}
+		}
+		group = append(group, i)
+		if len(group) == fileWorkers {
+			flush()
+		}
+	}
+	flush()
+	return groups
+}
+
+// Guarantee: 同一连接出错后先停止并等待所有写入/挑战退出，再消耗一次任务级重连预算。
+func (e *Engine) uploadGroup(ctx context.Context, c *connection, server Server, root string, indexes []int) ([]int, bool, error) {
+	round, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type result struct {
+		index int
+		fatal bool
+		err   error
+	}
+	results := make(chan result, len(indexes))
+	var disconnect sync.Once
+	for _, index := range indexes {
+		go func(index int) {
+			fatal, err := e.transferFile(round, c, server, root, index, e.readFile(index))
+			if fatal || errors.Is(err, context.Canceled) {
+				disconnect.Do(func() {
+					cancel()
+					_ = c.raw.Close()
+				})
+			}
+			results <- result{index, fatal, err}
+		}(index)
+	}
+	var retry []int
+	var lost, cancelled bool
+	var failure error
+	for range indexes {
+		result := <-results
+		lost = lost || result.fatal
+		cancelled = cancelled || errors.Is(result.err, context.Canceled)
+		if result.err != nil && !errors.Is(result.err, context.Canceled) {
+			failure = result.err
+		}
+		if result.fatal || errors.Is(result.err, context.Canceled) {
+			current := e.readFile(result.index)
+			if current.State != "success" && current.State != "skipped" {
+				e.resetInterruptedFile(result.index, current)
+				retry = append(retry, result.index)
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, lost, err
+	}
+	if cancelled && !lost {
+		return nil, false, context.Canceled
+	}
+	sort.Ints(retry)
+	return retry, lost, failure
+}
 
 func (e *Engine) uploadBatch(ctx context.Context, server Server, dir string) (resultErr error) {
 	initial, _ := e.Snapshot("")
-	pending := false
-	for _, f := range initial.Files {
-		if f.State == "pending" {
-			pending = true
-			break
-		}
-	}
-	if !pending {
+	groups := uploadGroups(initial.Files)
+	if len(groups) == 0 {
 		return nil
 	}
 	c, err := e.takeUploadConnection(ctx, server)
@@ -59,17 +155,13 @@ func (e *Engine) uploadBatch(ctx context.Context, server Server, dir string) (re
 			return nil
 		}
 	}
-	for i := range initial.Files {
-		current := initial.Files[i]
-		if current.State != "pending" {
-			continue
-		}
-		for {
+	for _, indexes := range groups {
+		for len(indexes) > 0 {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			if c == nil {
-				next, err := e.connectAuth(ctx, server, nil, &auth)
+				c, err = e.connectAuth(ctx, server, nil, &auth)
 				if err != nil {
 					if AsFault(err).Code != "CONNECTION_LOST" {
 						return err
@@ -79,12 +171,11 @@ func (e *Engine) uploadBatch(ctx context.Context, server Server, dir string) (re
 					}
 					continue
 				}
-				c = next
 			}
 			if !resolvedConnection {
-				resolved, err := c.sftp.RealPath(dir)
-				if err != nil {
-					if connectionError(err) {
+				resolved, pathErr := c.sftp.RealPath(dir)
+				if pathErr != nil {
+					if connectionError(pathErr) {
 						if err = reconnect(); err != nil {
 							return err
 						}
@@ -92,9 +183,9 @@ func (e *Engine) uploadBatch(ctx context.Context, server Server, dir string) (re
 					}
 					return Failure("REMOTE_PATH_FAILED", "无法解析目标根目录")
 				}
-				info, err := c.sftp.Stat(resolved)
-				if err != nil {
-					if connectionError(err) {
+				info, pathErr := c.sftp.Stat(resolved)
+				if pathErr != nil {
+					if connectionError(pathErr) {
 						if err = reconnect(); err != nil {
 							return err
 						}
@@ -109,24 +200,23 @@ func (e *Engine) uploadBatch(ctx context.Context, server Server, dir string) (re
 				resolvedConnection = true
 				e.change(func(s *Snapshot) { s.State = "uploading"; s.RemoteDirectory = canonical })
 			}
-			fatal, err := e.transferFile(ctx, c, server, canonical, i, current)
-			if err != nil {
-				return err
+			retry, lost, groupErr := e.uploadGroup(ctx, c, server, canonical, indexes)
+			if groupErr != nil {
+				return groupErr
 			}
-			if !fatal {
+			if len(retry) == 0 {
+				// 清理断线也可能发生在已完成项之后，后续文件仍需新连接。
+				if lost {
+					if err = reconnect(); err != nil {
+						return err
+					}
+				}
 				break
 			}
-			snapshot, _ := e.Snapshot("")
-			current = snapshot.Files[i]
-			// Rule: 已跳过/完成的项目不因清理断线重传；重连后继续下一项。
-			finished := current.State == "skipped" || current.State == "success"
 			if err = reconnect(); err != nil {
 				return err
 			}
-			if finished {
-				break
-			}
-			e.resetInterruptedFile(i, current)
+			indexes = retry
 		}
 	}
 	return nil

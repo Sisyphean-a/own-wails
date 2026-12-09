@@ -55,6 +55,9 @@ export interface CleanupArtifact {
   path: string;
 }
 export interface TransferProgress {
+  succeededItems: number;
+  failedItems: number;
+  skippedItems: number;
   totalFiles: number;
   totalDirectories: number;
   processedFiles: number;
@@ -70,6 +73,9 @@ export interface LocalLink {
   outsideSelection: boolean;
 }
 export interface Snapshot {
+  filesDelta?: boolean;
+  baseRevision?: number;
+  fileUpdates?: { index: number; file: FileItem }[];
   followDirectoryLinks: boolean;
   localLinks: LocalLink[];
   operationId: string;
@@ -152,6 +158,9 @@ export async function start(
   return unwrap<Snapshot>(
     go.StartTask(new models.StartInput({ serverId, remoteDirectory, fileIds, followDirectoryLinks })),
   );
+}
+export async function snapshot(id: string) {
+  return unwrap<Snapshot>(go.GetOperationSnapshot(id));
 }
 export async function retry() {
   return unwrap<Snapshot>(go.RetryFailed());

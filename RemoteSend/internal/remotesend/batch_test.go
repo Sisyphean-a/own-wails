@@ -50,7 +50,7 @@ func (s *lostCommitStream) Write(p []byte) (int, error) {
 	}
 	return s.ReadWriteCloser.Write(p)
 }
-func batchFixture(t *testing.T) (*sshFixture, *Store, Server) {
+func batchFixture(t testing.TB) (*sshFixture, *Store, Server) {
 	t.Helper()
 	fixture := newSSHFixture(t)
 	store := testStore(t)
@@ -120,7 +120,9 @@ func TestNetworkDropRestartsOnlyIncompleteFile(t *testing.T) {
 	_ = os.WriteFile(large, content, 0600)
 	var once sync.Once
 	events := make(chan Snapshot, 256)
+	observe := snapshotObserver()
 	engine := NewEngine(store, func(s Snapshot) {
+		s = observe(s)
 		if len(s.Files) == 2 && s.Files[1].State == "uploading" && s.Files[1].BytesSent != "0" {
 			once.Do(fixture.disconnect)
 		}
@@ -229,7 +231,9 @@ func TestReconnectBudgetAndCancellation(t *testing.T) {
 			var once sync.Once
 			events := make(chan Snapshot, 256)
 			var engine *Engine
+			observe := snapshotObserver()
 			engine = NewEngine(store, func(s Snapshot) {
+				s = observe(s)
 				if len(s.Files) > 0 && s.Files[0].State == "uploading" && s.Files[0].BytesSent != "0" {
 					once.Do(func() { fixture.stopListening(); fixture.disconnect() })
 				}

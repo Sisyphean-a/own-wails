@@ -46,7 +46,7 @@ func (v *memoryVault) Delete(k string) error {
 	delete(v.values, k)
 	return nil
 }
-func testStore(t *testing.T) *Store {
+func testStore(t testing.TB) *Store {
 	t.Helper()
 	root := t.TempDir()
 	if err := PrivateDir(root); err != nil {
@@ -222,7 +222,7 @@ type sshFixture struct {
 	disconnect    func()
 }
 
-func newSSHFixture(t *testing.T) *sshFixture {
+func newSSHFixture(t testing.TB) *sshFixture {
 	t.Helper()
 	_, host, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -351,14 +351,16 @@ func (f *sshFixture) server() Server {
 	s.RememberSecret = true
 	return s
 }
-func waitOperation(t *testing.T, e *Engine, events <-chan Snapshot, decision func(Snapshot) Answer) Snapshot {
+func waitOperation(t testing.TB, e *Engine, events <-chan Snapshot, decision func(Snapshot) Answer) Snapshot {
 	t.Helper()
 	timeout := time.NewTimer(20 * time.Second)
 	defer timeout.Stop()
+	var answered string
 	for {
 		select {
 		case s := <-events:
-			if s.Challenge != nil {
+			if s.Challenge != nil && s.Challenge.ID != answered {
+				answered = s.Challenge.ID
 				answer := decision(s)
 				answer.OperationID = s.OperationID
 				answer.ChallengeID = s.Challenge.ID

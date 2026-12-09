@@ -114,8 +114,8 @@ func ensureRemoteDirectory(c *connection, root, relative string, create bool) er
 
 func (e *Engine) rememberCleanup(index int, server Server, remotePath string) {
 	endpoint := serverEndpoint(server)
+	e.file(index, func(f *File) { f.CleanupPath = remotePath })
 	e.change(func(s *Snapshot) {
-		s.Files[index].CleanupPath = remotePath
 		for _, artifact := range e.cleanup {
 			if artifact.Endpoint == endpoint && artifact.Path == remotePath {
 				return
@@ -224,8 +224,7 @@ func (e *Engine) uploadOne(ctx context.Context, c *connection, server Server, di
 			return false, Failure("SAFE_REPLACE_UNSUPPORTED", "服务器不支持安全替换，原文件未删除；请选择跳过或其他目录")
 		}
 	}
-	snap, _ := e.Snapshot("")
-	temp := path.Join(dir, ".remotesend-"+snap.OperationID+"-"+f.ID+"-"+NewID()+".part")
+	temp := path.Join(dir, ".remotesend-"+e.operationID()+"-"+f.ID+"-"+NewID()+".part")
 	remote, err := c.sftp.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
 	if err != nil {
 		if connectionError(err) {
@@ -243,6 +242,9 @@ func (e *Engine) uploadOne(ctx context.Context, c *connection, server Server, di
 		if committed {
 			return
 		}
+		// Rule: 同一连接的清理截止时间串行借用，避免并发清理恢复到另一个已过期的截止时间。
+		c.raw.cleanupMu.Lock()
+		defer c.raw.cleanupMu.Unlock()
 		c.raw.mu.Lock()
 		previous := c.raw.cutoff
 		deadline := time.Now().Add(5 * time.Second)
@@ -270,17 +272,14 @@ func (e *Engine) uploadOne(ctx context.Context, c *connection, server Server, di
 		return connectionError(err) || connectionError(closeErr), Failure("REMOTE_PATH_FAILED", "服务器无法设置私有上传权限，本项未提交")
 	}
 	e.file(index, func(f *File) { f.State = "uploading" })
-	var sent int64
 	last := time.Time{}
 	digest := sha256.New()
-	writer := contextWriter{ctx: ctx, writer: io.MultiWriter(remote, digest), progress: func(n int) {
-		sent += int64(n)
-		if time.Since(last) >= 200*time.Millisecond {
+	sent, copyErr := uploadContent(ctx, remote, source, before.Size(), digest, func(sent int64) {
+		if time.Since(last) >= progressInterval {
 			last = time.Now()
 			e.file(index, func(f *File) { f.BytesSent = strconv.FormatInt(sent, 10) })
 		}
-	}}
-	_, copyErr := io.CopyBuffer(writer, source, make([]byte, 64*1024))
+	})
 	closeErr := remote.Close()
 	if copyErr != nil {
 		if errors.Is(copyErr, context.Canceled) {
@@ -427,8 +426,7 @@ func (e *Engine) verifyCommit(ctx context.Context, c *connection, server Server,
 	if after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime()) || hex.EncodeToString(hash.Sum(nil)) != f.commit.hash {
 		return false, unknown
 	}
-	e.change(func(s *Snapshot) {
-		item := &s.Files[index]
+	e.file(index, func(item *File) {
 		item.State = "success"
 		item.Error = nil
 		item.commit.hash = ""
@@ -438,6 +436,8 @@ func (e *Engine) verifyCommit(ctx context.Context, c *connection, server Server,
 			item.BytesSent = *item.SizeBytes
 		}
 		item.CleanupPath = ""
+	})
+	e.change(func(s *Snapshot) {
 		endpoint := serverEndpoint(server)
 		remaining := e.cleanup[:0]
 		for _, artifact := range e.cleanup {

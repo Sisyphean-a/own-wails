@@ -30,7 +30,9 @@ func TestSkipAfterUploadAndCleanupDisconnectReconnectsRemainingFiles(t *testing.
 	failures := make(chan error, 4)
 	var engine *Engine
 	var createTarget, disconnect sync.Once
+	observe := snapshotObserver()
 	engine = NewEngine(store, func(s Snapshot) {
+		s = observe(s)
 		if len(s.Files) > 0 && s.Files[0].BytesSent != "0" {
 			createTarget.Do(func() {
 				if err := os.WriteFile(filepath.Join(remote, "first.bin"), []byte("external content"), 0600); err != nil {

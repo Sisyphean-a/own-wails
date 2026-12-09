@@ -238,7 +238,9 @@ func TestDirectoryLinkReconnectRetainsConsentAndSource(t *testing.T) {
 	junction(t, link, target)
 	var once sync.Once
 	events := make(chan Snapshot, 256)
+	observe := snapshotObserver()
 	engine := NewEngine(store, func(s Snapshot) {
+		s = observe(s)
 		for _, f := range s.Files {
 			if f.State == "uploading" && f.BytesSent != "0" {
 				once.Do(fixture.disconnect)

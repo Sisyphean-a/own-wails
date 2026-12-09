@@ -2,7 +2,7 @@ import type { Fault, Server, Snapshot } from "./api";
 
 type Backend = Pick<
   typeof import("./api"),
-  "openBrowser" | "closeBrowser" | "answer" | "cancel" | "fault"
+  "openBrowser" | "closeBrowser" | "answer" | "cancel" | "fault" | "snapshot"
 >;
 
 export interface BrowserRequest {
@@ -40,6 +40,9 @@ export class OperationSession {
   private backend: Backend;
   private browser: BrowserSession | null = null;
   private listeners = new Set<() => void>();
+  private recovery = new Map<string, Promise<void>>();
+  private recoveryWanted = new Map<string, Snapshot>();
+  private retired = new Set<string>();
   private state: OperationState = {
     operationSnapshot: null,
     browserSnapshot: null,
@@ -75,10 +78,55 @@ export class OperationSession {
   accept = (incoming: Snapshot) => {
     const key = incoming.kind === "browse" ? "browserSnapshot" : "operationSnapshot";
     const old = this.state[key];
-    if (old?.operationId === incoming.operationId && old.revision > incoming.revision)
+    if (this.retired.has(incoming.operationId)) return;
+    if (old?.operationId === incoming.operationId && old.revision >= incoming.revision)
       return;
+    if (incoming.filesDelta) {
+      if (old?.operationId !== incoming.operationId || old.revision !== incoming.baseRevision) {
+        this.recoverSnapshot(incoming);
+        return;
+      }
+      const files = [...old.files];
+      for (const update of incoming.fileUpdates ?? []) {
+        if (update.index < 0 || update.index >= files.length) {
+          this.recoverSnapshot(incoming);
+          return;
+        }
+        files[update.index] = update.file;
+      }
+      incoming = { ...incoming, files, filesDelta: false, fileUpdates: [] };
+    }
+    if (old && old.operationId !== incoming.operationId) this.retired.add(old.operationId);
     this.update({ [key]: incoming });
   };
+
+  private recoverSnapshot(incoming: Snapshot) {
+    const id = incoming.operationId;
+    this.recoveryWanted.set(id, incoming);
+    if (this.recovery.has(id)) return;
+    const key = incoming.kind === "browse" ? "browserSnapshot" : "operationSnapshot";
+    const previous = this.state[key]?.operationId;
+    let recovered = false;
+    const request = this.backend.snapshot(id).then((snapshot) => {
+      recovered = true;
+      const current = this.state[key];
+      if (current?.operationId !== previous && current?.operationId !== id) return;
+      this.accept(snapshot);
+    }).catch((error) => {
+      const current = this.state[key];
+      if (current?.operationId === id || !current)
+        this.update({ [key]: { ...(current ?? incoming), files: current?.files ?? [], error: this.backend.fault(error) } });
+    }).finally(() => {
+      this.recovery.delete(id);
+      const wanted = this.recoveryWanted.get(id);
+      this.recoveryWanted.delete(id);
+      const current = this.state[key];
+      if (recovered && wanted && !this.retired.has(id) &&
+          current?.operationId === id && current.revision < wanted.revision)
+        this.accept(wanted);
+    });
+    this.recovery.set(id, request);
+  }
 
   run = async (action: () => Promise<Snapshot>) => {
     this.accept(await action());

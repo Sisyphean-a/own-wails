@@ -65,12 +65,9 @@ function stateText(s: Snapshot | null) {
   if (s.state === "reconnecting")
     return `网络中断 · 第 ${s.reconnectAttempt}/${s.reconnectLimit} 次重连`;
   if (s.state === "completed") {
-    const failed = s.files.filter(
-      (f) => f.state === "failed" || f.state === "not_sent",
-    ).length;
-    return failed
+    return s.progress.failedItems
       ? "处理结束 · 含未成功文件"
-      : s.files.every((f) => f.state === "success")
+      : s.progress.succeededItems === s.progress.totalFiles + s.progress.totalDirectories
         ? "全部发送成功"
         : "处理结束";
   }
@@ -603,9 +600,7 @@ export default function App() {
               <strong role="status">{stateText(snapshot)}</strong>
               {operationSnapshot?.kind === "upload" && (
                 <span className="muted">
-                  {files.filter((f) => f.state === "success").length} 成功 ·{" "}
-                  {files.filter((f) => f.state === "failed").length} 失败 ·{" "}
-                  {files.filter((f) => f.state === "skipped").length} 跳过
+                  {operationSnapshot.progress.succeededItems} 成功 · {operationSnapshot.progress.failedItems} 失败 · {operationSnapshot.progress.skippedItems} 跳过
                 </span>
               )}
               {operationSnapshot?.kind === "upload" && (

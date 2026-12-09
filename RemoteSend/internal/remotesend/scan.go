@@ -2,6 +2,7 @@ package remotesend
 
 import (
 	"context"
+	"io"
 	"path"
 	"path/filepath"
 	"sort"
@@ -20,6 +21,27 @@ func validRelative(p string) bool {
 	}
 	return true
 }
+
+// Rule: 路径按逻辑名称索引，不合并不同别名指向的同一物理目录。
+type localPathSet map[string]bool
+
+func (paths localPathSet) contains(p string, includeSelf bool) bool {
+	p = strings.ToLower(filepath.Clean(p))
+	if includeSelf && paths[p] {
+		return true
+	}
+	for {
+		parent := filepath.Dir(p)
+		if parent == p {
+			return false
+		}
+		if paths[parent] {
+			return true
+		}
+		p = parent
+	}
+}
+
 func (e *Engine) scan(ctx context.Context, roots []File) error {
 	e.change(func(s *Snapshot) { s.State = "scanning" })
 	snapshot, _ := e.Snapshot("")
@@ -28,6 +50,14 @@ func (e *Engine) scan(ctx context.Context, roots []File) error {
 	seen := map[string]bool{}
 	seenLinks := map[string]bool{}
 	active := map[localIdentity]bool{}
+	selectedPaths, selectedDirectories := localPathSet{}, localPathSet{}
+	for _, root := range roots {
+		key := strings.ToLower(filepath.Clean(root.LocalPath))
+		selectedPaths[key] = true
+		if root.IsDirectory && root.State != "failed" {
+			selectedDirectories[key] = true
+		}
+	}
 	last := time.Now()
 	var walk func(string, string, string) error
 	walk = func(p, relative, id string) error {
@@ -62,13 +92,7 @@ func (e *Engine) scan(ctx context.Context, roots []File) error {
 					continue
 				}
 				seenLinks[key] = true
-				link.OutsideSelection = true
-				for _, root := range roots {
-					if withinLocal(link.Target, root.LocalPath) {
-						link.OutsideSelection = false
-						break
-					}
-				}
+				link.OutsideSelection = !selectedPaths.contains(link.Target, true)
 				links = append(links, link)
 			}
 		}
@@ -86,46 +110,45 @@ func (e *Engine) scan(ctx context.Context, roots []File) error {
 		}
 		active[f.source.identity] = true
 		defer delete(active, f.source.identity)
-		// Flow: 从已确认位置的目录句柄枚举，保留逻辑名称，不按物理目标全局去重而丢失别名目录。
-		entries, err := opened.ReadDir(-1)
-		if err != nil {
-			files[index].State = "failed"
-			files[index].Error = Failure("LOCAL_FILE_FAILED", "无法扫描此目录，请检查权限")
-			return nil
+		// Flow: 分批从已确认的目录句柄取名称，释放 DirEntry 后再递归；保留原名称排序。
+		var names []string
+		for {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			entries, err := opened.ReadDir(128)
+			for _, entry := range entries {
+				names = append(names, entry.Name())
+			}
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				files[index].State = "failed"
+				files[index].Error = Failure("LOCAL_FILE_FAILED", "无法扫描此目录，请检查权限")
+				return nil
+			}
 		}
-		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
-		for _, entry := range entries {
-			if err := walk(filepath.Join(p, entry.Name()), path.Join(relative, entry.Name()), ""); err != nil {
+		sort.Strings(names)
+		for i, name := range names {
+			names[i] = ""
+			if err := walk(filepath.Join(p, name), path.Join(relative, name), ""); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
 	for _, root := range roots {
-		nested := false
-		for _, parent := range roots {
-			if sameLocal(parent.LocalPath, root.LocalPath) {
-				continue
-			}
-			// Rule: 仅折叠按本次策略已能读取的父目录，不能因被拒绝的父级丢掉用户另选的子项。
-			if parent.IsDirectory && withinLocal(root.LocalPath, parent.LocalPath) {
-				nested = true
-				break
-			}
-		}
-		if nested {
+		// Rule: 被拒绝的父级不能遮蔽用户另选的可读取子项。
+		if selectedDirectories.contains(root.LocalPath, false) {
 			continue
 		}
 		if err := walk(root.LocalPath, filepath.Base(root.LocalPath), root.ID); err != nil {
 			return err
 		}
 	}
-	e.change(func(s *Snapshot) {
-		s.Files = files
-		s.ScannedItems = len(files)
-		s.LocalLinks = links
-		s.State = "connecting"
-	})
+	e.change(func(s *Snapshot) { s.LocalLinks = links })
+	e.replaceFiles(files)
 	if len(links) > 0 {
 		_, err := e.ask(ctx, "local_links", "确认上传链接内容", "以下链接的实际内容将上传为普通文件和目录；请核对实际位置及“选区外”标记。授权仅用于本次任务。", map[string]string{}, nil)
 		// Effect: 映射只在确认期间广播，避免大量链接随每个文件进度反复传给界面。

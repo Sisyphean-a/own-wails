@@ -114,7 +114,15 @@ type CleanupArtifact struct {
 	Path       string `json:"path"`
 }
 
+type FileUpdate struct {
+	Index int  `json:"index"`
+	File  File `json:"file"`
+}
+
 type Snapshot struct {
+	FilesDelta           bool              `json:"filesDelta"`
+	BaseRevision         uint64            `json:"baseRevision"`
+	FileUpdates          []FileUpdate      `json:"fileUpdates"`
 	FollowDirectoryLinks bool              `json:"followDirectoryLinks"`
 	LocalLinks           []LocalLink       `json:"localLinks"`
 	OperationID          string            `json:"operationId"`

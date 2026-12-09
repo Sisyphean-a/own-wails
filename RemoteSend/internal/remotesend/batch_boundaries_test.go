@@ -86,7 +86,9 @@ func TestHostKeyChangeDuringReconnectStops(t *testing.T) {
 	_ = os.WriteFile(source, make([]byte, 128*1024), 0600)
 	events := make(chan Snapshot, 128)
 	var once sync.Once
+	observe := snapshotObserver()
 	engine := NewEngine(store, func(s Snapshot) {
+		s = observe(s)
 		if len(s.Files) > 0 && s.Files[0].State == "uploading" && s.Files[0].BytesSent != "0" {
 			once.Do(func() { fixture.signer.Store(signer); fixture.disconnect() })
 		}
