@@ -896,6 +896,19 @@ dialog.directory-picker[open] {
 .integration-bar .actions {
   flex: none;
 }
+.configuration-transfer { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+.configuration-transfer > div:first-child { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.configuration-transfer small { color: var(--secondary); overflow-wrap: anywhere; }
+.configuration-transfer .configuration-notice { color: var(--success); }
+.configuration-transfer .actions { flex: none; }
+.configuration-preview { max-height: 240px; overflow: auto; border-block: 1px solid var(--line); }
+.configuration-preview > div { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; }
+.configuration-preview span { overflow-wrap: anywhere; }
+.configuration-preview small { color: var(--secondary); }
+@media (max-width: 720px) {
+  .configuration-transfer { align-items: stretch; flex-direction: column; gap: 8px; }
+  .configuration-transfer .actions { justify-content: flex-end; }
+}
 @media (max-width: 900px) {
   .sidebar {
     width: 240px;

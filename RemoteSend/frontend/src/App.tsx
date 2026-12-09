@@ -234,6 +234,8 @@ export default function App() {
   const [cleanupDialog, setCleanupDialog] = useState(false);
   const [cleanupCopyError, setCleanupCopyError] = useState<Fault | null>(null);
   const [trustDialog, setTrustDialog] = useState(false);
+  const [importPreview, setImportPreview] = useState<Settings | null>(null);
+  const [configNotice, setConfigNotice] = useState("");
   const {
     operationSnapshot, browserSnapshot, browserRequest, snapshot, busy,
     dismissedChallenge, secretInput, closeDialog, operations,
@@ -473,9 +475,30 @@ export default function App() {
         </div>
         <span className="muted">{boot.mode === "send" || boot.mode === "receive" ? "SFTP" : "RemoteSend"}</span>
       </header>
-      {boot.mode === "manage" && (
+      {boot.mode === "manage" && <>
         <IntegrationPanel disabled={busy || working} />
-      )}
+        <section className="configuration-transfer" aria-label="配置迁移">
+          <div>
+            <strong>配置迁移</strong>
+            <small>{dirty ? "请先保存或放弃修改，再导入或导出。" : "迁移服务器和常用目录，不包含密码、私钥文件及主机信任。"}</small>
+            {configNotice && <small role="status" className="configuration-notice">{configNotice}</small>}
+          </div>
+          <div className="actions">
+            <button disabled={busy || working || dirty} title="从 JSON 配置文件新增服务器，不覆盖本机配置"
+              onClick={() => void run(async () => {
+                setConfigNotice("");
+                const incoming = await api.readSettingsImport();
+                if (incoming) setImportPreview(incoming);
+              })}>导入配置</button>
+            <button disabled={busy || working || dirty || baseline.servers.length === 0} title="导出已保存的配置，文件中包含服务器地址和用户名，请妥善保管"
+              onClick={() => void run(async () => {
+                setConfigNotice("");
+                const path = await api.exportSettings();
+                if (path) setConfigNotice(`已导出到 ${path}`);
+              })}>导出配置</button>
+          </div>
+        </section>
+      </>}
       {boot.mode === "receive" ? <ReceivePanel boot={boot} settings={settings} snapshot={operationSnapshot} working={working} error={error} run={run} runOperation={runOperation} onOpenManager={() => void run(api.manager)} /> : boot.mode === "send" ? (
         <>
           <section className="target-bar" aria-busy={working}>
@@ -1133,6 +1156,36 @@ export default function App() {
             }
           })}
         />
+      )}
+      {importPreview && (
+        <Modal title="确认导入配置" onDismiss={() => { if (!working) { setImportPreview(null); setError(null); } }}>
+          <p>将新增 {importPreview.servers.length} 台服务器，保留本机已有配置和凭据。同名服务器也会作为新项添加，重复导入会产生重复项。</p>
+          <div className="configuration-preview">
+            {importPreview.servers.map(server => <div key={server.id}>
+              <strong>{server.name}</strong>
+              <span className="mono">{server.username}@{server.host}:{server.port}</span>
+              <small>{server.directories.length} 个常用目录 · {server.authType === "privateKey" ? "SSH 私钥，导入后请核对本机私钥路径" : "密码认证，连接时需重新输入"}</small>
+            </div>)}
+          </div>
+          <p className="muted">不会导入密码、私钥内容或主机信任记录，也不会自动连接。首次连接仍需核对服务器指纹。</p>
+          <ErrorBox error={error} />
+          <div className="dialog-actions">
+            <button autoFocus disabled={working} onClick={() => { setImportPreview(null); setError(null); }}>取消</button>
+            <button className="primary" disabled={working || importPreview.servers.length === 0}
+              onClick={() => void run(async () => {
+                const merged = await api.importSettings(importPreview);
+                const firstNew = merged.servers.find(server => !baseline.servers.some(existing => existing.id === server.id));
+                setSettings(merged);
+                setBaseline(clone(merged));
+                setSecrets({});
+                setDirty(false);
+                setQuery("");
+                if (firstNew) setSelected(firstNew.id);
+                setConfigNotice(`已导入 ${importPreview.servers.length} 台服务器，请核对认证信息和私钥路径。`);
+                setImportPreview(null);
+              })}>{working ? "正在导入" : "确认导入"}</button>
+          </div>
+        </Modal>
       )}
       {cleanupDialog && snapshot && (
         <Modal

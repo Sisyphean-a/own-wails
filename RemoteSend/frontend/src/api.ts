@@ -149,6 +149,15 @@ export async function bootstrap() {
 export async function settings() {
   return unwrap<Settings>(go.GetSettings());
 }
+export async function exportSettings() {
+  return unwrap<string>(go.ExportSettings());
+}
+export async function readSettingsImport() {
+  return unwrap<Settings | null>(go.ReadSettingsImport());
+}
+export async function importSettings(settings: Settings) {
+  return unwrap<Settings>(go.ImportSettings(new models.Settings(settings)));
+}
 export async function save(s: Settings, secrets: Record<string, SecretChange>) {
   return unwrap<Settings>(
     go.SaveSettings(new models.SaveInput({ settings: s, secrets })),

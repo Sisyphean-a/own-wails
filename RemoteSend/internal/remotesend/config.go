@@ -118,7 +118,7 @@ func RemoteAbsolute(p string) bool {
 	return len(p) >= 3 && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':' && (p[2] == '/' || p[2] == '\\')
 }
 func (s *Store) Save(input SaveInput) (Settings, error) {
-	if err := Validate(input.Settings, true); err != nil {
+	if err := Validate(input.Settings, false); err != nil {
 		return Settings{}, err
 	}
 	unlock, err := LockWait("settings")
@@ -129,6 +129,19 @@ func (s *Store) Save(input SaveInput) (Settings, error) {
 	old, err := s.Read()
 	if err != nil {
 		return Settings{}, err
+	}
+	previousServers := make(map[string]Server, len(old.Servers))
+	for _, server := range old.Servers {
+		previousServers[server.ID] = server
+	}
+	for _, server := range input.Settings.Servers {
+		previous, found := previousServers[server.ID]
+		// Rule: 导入的旧路径可能尚未迁移；只在新增或改变私钥路径时检查本机文件。
+		if server.AuthType == "privateKey" && (!found || previous.AuthType != server.AuthType || previous.PrivateKeyPath != server.PrivateKeyPath) {
+			if err := Validate(Settings{SchemaVersion: 1, Servers: []Server{server}}, true); err != nil {
+				return Settings{}, err
+			}
+		}
 	}
 	type saved struct {
 		value string

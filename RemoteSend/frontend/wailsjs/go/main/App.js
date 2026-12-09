@@ -22,6 +22,10 @@ export function Exit() {
   return window['go']['main']['App']['Exit']();
 }
 
+export function ExportSettings() {
+  return window['go']['main']['App']['ExportSettings']();
+}
+
 export function GetBootstrap() {
   return window['go']['main']['App']['GetBootstrap']();
 }
@@ -38,6 +42,10 @@ export function GetSettings() {
   return window['go']['main']['App']['GetSettings']();
 }
 
+export function ImportSettings(arg1) {
+  return window['go']['main']['App']['ImportSettings'](arg1);
+}
+
 export function OpenDirectoryBrowser(arg1) {
   return window['go']['main']['App']['OpenDirectoryBrowser'](arg1);
 }
@@ -52,6 +60,10 @@ export function OpenReceiver(arg1) {
 
 export function ReadRemoteDirectory(arg1) {
   return window['go']['main']['App']['ReadRemoteDirectory'](arg1);
+}
+
+export function ReadSettingsImport() {
+  return window['go']['main']['App']['ReadSettingsImport']();
 }
 
 export function ReceiveFile(arg1) {

@@ -12,6 +12,8 @@ export function DiscoverPrivateKeys():Promise<remotesend.Result>;
 
 export function Exit():Promise<remotesend.Result>;
 
+export function ExportSettings():Promise<remotesend.Result>;
+
 export function GetBootstrap():Promise<remotesend.Result>;
 
 export function GetIntegrationStatus():Promise<remotesend.Result>;
@@ -20,6 +22,8 @@ export function GetOperationSnapshot(arg1:string):Promise<remotesend.Result>;
 
 export function GetSettings():Promise<remotesend.Result>;
 
+export function ImportSettings(arg1:remotesend.Settings):Promise<remotesend.Result>;
+
 export function OpenDirectoryBrowser(arg1:remotesend.TestInput):Promise<remotesend.Result>;
 
 export function OpenManager():Promise<remotesend.Result>;
@@ -27,6 +31,8 @@ export function OpenManager():Promise<remotesend.Result>;
 export function OpenReceiver(arg1:string):Promise<remotesend.Result>;
 
 export function ReadRemoteDirectory(arg1:remotesend.BrowserReadInput):Promise<remotesend.Result>;
+
+export function ReadSettingsImport():Promise<remotesend.Result>;
 
 export function ReceiveFile(arg1:remotesend.ReceiveInput):Promise<remotesend.Result>;
 
