@@ -547,13 +547,19 @@ export default function App() {
                 </button>
               </div>
             </div>
-            <label className="check local-links-option">
-              <input type="checkbox" checked={followDirectoryLinks}
-                disabled={busy || working || !!operationSnapshot}
-                onChange={(e) => setFollowDirectoryLinks(e.target.checked)} />
-              <span>跟随本地目录链接，上传实际内容</span>
-            </label>
-            <small className="muted">默认不跟随；开启后扫描实际内容，连接前统一确认链接位置，不修改原链接。</small>
+            {boot.files.some((f) => f.isDirectory || f.error?.code === "LOCAL_LINK_DISABLED") && (
+              <details className="send-options"
+                open={boot.files.some((f) => f.error?.code === "LOCAL_LINK_DISABLED") ? true : undefined}>
+                <summary>发送选项{followDirectoryLinks ? " · 已开启目录链接跟随" : ""}</summary>
+                <label className="check local-links-option">
+                  <input type="checkbox" checked={followDirectoryLinks}
+                    disabled={busy || working}
+                    onChange={(e) => setFollowDirectoryLinks(e.target.checked)} />
+                  <span>跟随本地目录链接，上传实际内容</span>
+                </label>
+                <small className="muted">仅影响下一次发送；默认不跟随。开启后扫描实际内容，连接前统一确认链接位置，不修改原链接。</small>
+              </details>
+            )}
             {settings.servers.length === 0 && (
               <div className="empty-inline">
                 <span>尚未配置服务器 · 添加后继续发送</span>
@@ -595,11 +601,16 @@ export default function App() {
             <div className="summary">
               <span className={busy ? "spinner" : ""} />
               <strong role="status">{stateText(snapshot)}</strong>
-              {snapshot && (
+              {operationSnapshot?.kind === "upload" && (
                 <span className="muted">
                   {files.filter((f) => f.state === "success").length} 成功 ·{" "}
                   {files.filter((f) => f.state === "failed").length} 失败 ·{" "}
                   {files.filter((f) => f.state === "skipped").length} 跳过
+                </span>
+              )}
+              {operationSnapshot?.kind === "upload" && (
+                <span className="muted last-target" title="此处是上次发送位置；重试仍使用此位置，重新发送使用上方当前目标。">
+                  {terminal(operationSnapshot) ? "上次发送" : "正在发送"}：{operationSnapshot.serverName} · {operationSnapshot.remoteDirectory}
                 </span>
               )}
             </div>
@@ -628,8 +639,8 @@ export default function App() {
                     (f) => f.state === "failed" || f.state === "not_sent",
                   ) && (
                     <button
-                      className="primary"
                       disabled={working}
+                      title={`仅重试上次目标：${operationSnapshot?.serverName} · ${operationSnapshot?.remoteDirectory}`}
                       onClick={() =>
                         void run(() => runOperation(api.retry))
                       }
@@ -637,7 +648,14 @@ export default function App() {
                       重试未成功文件
                     </button>
                   )}
-                  <button onClick={() => void run(api.exit)}>关闭窗口</button>
+                  <button
+                    disabled={!target || !directory || working}
+                    title="将本次选中的全部文件发送到上方当前目标；不会沿用上次的成功或跳过状态"
+                    onClick={() => void begin()}
+                  >
+                    发送到此位置
+                  </button>
+                  <button className="primary" disabled={working} onClick={() => void run(api.exit)}>关闭窗口</button>
                 </>
               ) : (
                 <button

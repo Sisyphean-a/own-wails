@@ -9,7 +9,7 @@ import (
 
 const reconnectLimit = 3
 
-func (e *Engine) uploadBatch(ctx context.Context, server Server, dir string) error {
+func (e *Engine) uploadBatch(ctx context.Context, server Server, dir string) (resultErr error) {
 	initial, _ := e.Snapshot("")
 	pending := false
 	for _, f := range initial.Files {
@@ -21,21 +21,30 @@ func (e *Engine) uploadBatch(ctx context.Context, server Server, dir string) err
 	if !pending {
 		return nil
 	}
-	var c *connection
+	c, err := e.takeUploadConnection(ctx, server)
+	if err != nil {
+		return err
+	}
 	defer func() {
 		if c != nil {
-			c.Close()
+			if resultErr == nil {
+				e.keepUploadConnection(ctx, server, c)
+			} else {
+				c.Close()
+			}
 		}
 	}()
 	var auth ssh.AuthMethod
 	attempts := 0
 	canonical := ""
+	resolvedConnection := false
 	e.change(func(s *Snapshot) { s.ReconnectLimit = reconnectLimit })
 	reconnect := func() error {
 		if c != nil {
 			c.Close()
 			c = nil
 		}
+		resolvedConnection = false
 		if attempts >= reconnectLimit {
 			return Failure("CONNECTION_LOST", "网络重连已达 3 次，未完成项目已停止；可手动重试")
 		}
@@ -71,6 +80,8 @@ func (e *Engine) uploadBatch(ctx context.Context, server Server, dir string) err
 					continue
 				}
 				c = next
+			}
+			if !resolvedConnection {
 				resolved, err := c.sftp.RealPath(dir)
 				if err != nil {
 					if connectionError(err) {
@@ -95,6 +106,7 @@ func (e *Engine) uploadBatch(ctx context.Context, server Server, dir string) err
 					return Failure("REMOTE_PATH_FAILED", "目标根目录不是目录或重连后规范位置改变，已停止")
 				}
 				canonical = resolved
+				resolvedConnection = true
 				e.change(func(s *Snapshot) { s.State = "uploading"; s.RemoteDirectory = canonical })
 			}
 			fatal, err := e.transferFile(ctx, c, server, canonical, i, current)

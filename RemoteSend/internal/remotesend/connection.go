@@ -61,13 +61,58 @@ func (c *deadlineConn) cancel() {
 }
 
 type connection struct {
-	sftp *sftp.Client
-	ssh  *ssh.Client
-	raw  *deadlineConn
-	stop func() bool
+	sftp    *sftp.Client
+	ssh     *ssh.Client
+	raw     *deadlineConn
+	stop    func() bool
+	hostKey ssh.PublicKey
 }
 
 func (c *connection) Close() { c.stop(); c.raw.Close(); c.sftp.Close(); c.ssh.Close() }
+
+// Rule: 仅复用本窗口的已认证连接，不跨任务保留密码或私钥认证材料。
+func (e *Engine) takeUploadConnection(ctx context.Context, server Server) (*connection, error) {
+	e.mu.Lock()
+	c, previous := e.idleUpload, e.idleServer
+	e.idleUpload = nil
+	e.idleServer = Server{}
+	e.mu.Unlock()
+	if c == nil {
+		return nil, nil
+	}
+	if previous.ID != server.ID || previous.Host != server.Host || previous.Port != server.Port ||
+		previous.Username != server.Username || previous.AuthType != server.AuthType ||
+		previous.PrivateKeyPath != server.PrivateKeyPath || previous.RememberSecret != server.RememberSecret ||
+		previous.HasSavedSecret != server.HasSavedSecret {
+		c.Close()
+		return nil, nil
+	}
+	addr := net.JoinHostPort(strings.Trim(server.Host, "[]"), strconv.Itoa(server.Port))
+	if err := e.checkHost(addr, c.raw.RemoteAddr(), c.hostKey); err != nil {
+		c.Close()
+		return nil, err
+	}
+	c.stop = context.AfterFunc(ctx, c.raw.cancel)
+	c.raw.pause(false)
+	return c, nil
+}
+
+func (e *Engine) keepUploadConnection(ctx context.Context, server Server, c *connection) {
+	if !c.stop() || ctx.Err() != nil {
+		c.Close()
+		return
+	}
+	// Rule: 等待下一次用户操作时暂停 IO 空闲截止时间，不主动保活或后台重连。
+	c.raw.pause(true)
+	e.mu.Lock()
+	if e.closed || ctx.Err() != nil {
+		e.mu.Unlock()
+		c.Close()
+		return
+	}
+	e.idleUpload, e.idleServer = c, server
+	e.mu.Unlock()
+}
 
 func (e *Engine) connect(ctx context.Context, server Server, override *string) (*connection, error) {
 	return e.connectAuth(ctx, server, override, nil)
@@ -138,7 +183,9 @@ func (e *Engine) connectAuth(ctx context.Context, server Server, override *strin
 			raw.Close()
 		}
 	}()
+	var hostKey ssh.PublicKey
 	config := &ssh.ClientConfig{User: server.Username, Auth: []ssh.AuthMethod{auth}, Timeout: 30 * time.Second, HostKeyCallback: func(host string, remote net.Addr, key ssh.PublicKey) error {
+		hostKey = key
 		err := e.checkHost(host, remote, key)
 		var f *Fault
 		if !errors.As(err, &f) || f.Code != "HOST_UNKNOWN" {
@@ -178,7 +225,7 @@ func (e *Engine) connectAuth(ctx context.Context, server Server, override *strin
 		return nil, Failure("SFTP_UNAVAILABLE", "SSH 已连接但 SFTP 不可用，请检查服务器配置")
 	}
 	ok = true
-	return &connection{sftp: sf, ssh: client, raw: raw, stop: stop}, nil
+	return &connection{sftp: sf, ssh: client, raw: raw, stop: stop, hostKey: hostKey}, nil
 }
 func (e *Engine) trustPath() string { return filepath.Join(e.store.Root, "known_hosts") }
 func (e *Engine) checkHost(host string, remote net.Addr, key ssh.PublicKey) error {

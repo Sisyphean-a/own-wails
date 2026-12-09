@@ -7,17 +7,19 @@ import (
 )
 
 type Engine struct {
-	mu       sync.Mutex
-	store    *Store
-	snapshot Snapshot
-	running  bool
-	closed   bool
-	browser  *directorySession
-	cleanup  []CleanupArtifact
-	cancel   context.CancelFunc
-	done     chan struct{}
-	pending  chan Answer
-	emit     func(Snapshot)
+	mu         sync.Mutex
+	store      *Store
+	snapshot   Snapshot
+	running    bool
+	closed     bool
+	browser    *directorySession
+	idleUpload *connection
+	idleServer Server
+	cleanup    []CleanupArtifact
+	cancel     context.CancelFunc
+	done       chan struct{}
+	pending    chan Answer
+	emit       func(Snapshot)
 }
 
 func NewEngine(store *Store, emit func(Snapshot)) *Engine { return &Engine{store: store, emit: emit} }
@@ -181,10 +183,16 @@ func (e *Engine) Cancel(id string) error {
 		return nil
 	}
 	e.cancel()
+	idle := e.idleUpload
+	e.idleUpload = nil
+	e.idleServer = Server{}
 	e.snapshot.State = "cancelling"
 	e.snapshot.Revision++
 	s := e.copyLocked()
 	e.mu.Unlock()
+	if idle != nil {
+		idle.Close()
+	}
 	if e.emit != nil {
 		e.emit(s)
 	}
@@ -200,6 +208,14 @@ func (e *Engine) CancelWait() {
 	}
 	if done != nil {
 		<-done
+	}
+	e.mu.Lock()
+	idle := e.idleUpload
+	e.idleUpload = nil
+	e.idleServer = Server{}
+	e.mu.Unlock()
+	if idle != nil {
+		idle.Close()
 	}
 }
 func (e *Engine) Resolve(a Answer) error {
