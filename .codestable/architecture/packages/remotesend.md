@@ -1,17 +1,18 @@
 # RemoteSend 包边界
 
-范围：`package:remotesend`，目录 `RemoteSend/`。这是独立的 Windows 11 Wails 应用，不是 LanSync 的远程同步模式；按次发送当前选择的文件及文件夹树，不接管目录同步或持续监控。
+范围：`package:remotesend`，目录 `RemoteSend/`。这是独立的 Windows 11 Wails 应用，不是 LanSync 的远程同步模式；按次发送当前选择的文件及文件夹树，或从服务器获取一个普通文件到当前本地目录；不接管目录同步或持续监控。
 
 ## 运行与集成
 
-- 一个 EXE 有发送、管理两种启动模式。发送进程按本次选择独立创建；只有管理模式使用当前用户的单实例锁，不能误加全应用单实例而合并上传任务。
+- 一个 EXE 有发送、获取、管理三种启动模式。发送和获取进程按本次右键独立创建；只有管理模式使用当前用户的单实例锁，不能误加全应用单实例而合并上传任务。
 - 不设置开机启动、托盘或常驻任务代理。任务跟随窗口生命周期；关闭运行中的窗口需要取消确认，退出前释放连接并呈现清理残留。
 - 同时提供 Windows 11 新版和经典菜单入口。新版使用原生 `IExplorerCommand` DLL、稀疏 MSIX 和外部安装位置；经典入口以当前用户 shell verb 及独立 CLSID 的 InprocServer32 复用同一 DLL。经典菜单只能进程内激活，不能直接复用新版的打包 COM 代理 CLSID；两者共用选区、私有清单和发送逻辑，不引入另一套命令行逐文件启动。缺少可信签名或真实注册证据时不能声称新版入口可用。
 - 双菜单由同一安装/更新/移除事务管理；检测经典入口、归属和 DLL 位置，缺失提示修复；回滚恢复旧注册，未知来源的同名菜单或 COM 类不得覆盖。只写 RemoteSend 的注册项，不修改系统的经典/新版菜单覆盖设置，不为刷新菜单强制重启 Explorer。代表入口：[`classic.ps1`](../../../RemoteSend/internal/integration/classic.ps1)。
 - 菜单集成属于管理窗口：启动只检测，显式确认后才信任内嵌公钥并安装、更新或移除。Portable 构建将已签名 DLL/MSIX 和公钥内嵌进 EXE；目标机不需要工具链或签名私钥。私钥只留构建机，不得为实现单文件分发而打包私钥或在目标机重新签名。
 - 部署文件验证使用内嵌公钥的定点信任：由系统 SIP 校验文件内容签名，独立核对指纹、代码签名用途和有效期；构建和安装共用 [`signature.ps1`](../../../RemoteSend/internal/integration/signature.ps1)。自签名身份包注册要求 LocalMachine/TrustedPeople 公钥信任，CurrentUser/TrustedPeople 不满足 AppX 部署服务的信任要求；不能把应用内签名验证通过当作 Windows 部署通过，也不能导入系统根证书或忽略签名错误。
 - 内置部署拥有 RemoteSendPortable 目录和独立记录，不接管旧脚本/NSIS 等外部安装。检测和构建不导入任何信任；安装界面必须说明整机 TrustedPeople 影响并经用户确认和 UAC 才能导入公钥。提权只导入该公钥，部署和注册保持原登录用户；取消或失败不能继续。移除菜单保留公钥信任，不擅自影响其他用户。检测成功不等于实际菜单验收，注册/恢复失败不能隐瞒。
-- 原生层只枚举选中项、写当前用户私有清单、启动 EXE。不得在菜单构建方法中连网，也不得把 SSH 密钥或上传业务放进 Shell 代码。
+- 空白处获取入口在新版 manifest 使用 Directory\Background 与独立打包 CLSID，经典菜单使用独立 InprocServer32 CLSID；通过 IObjectWithSite 的文件夹视图取得当前文件系统目录，仍写入一次性私有清单，以 --receive --request 启动；不把任意目录拼成可直接执行的命令。获取入口随发送入口一起检测、回滚与移除。
+- 原生层只枚举选中项或当前文件夹、写当前用户私有清单、启动 EXE。不得在菜单构建方法中连网，也不得把 SSH 密钥或上传业务放进 Shell 代码。
 - 新包独立维护依赖与前端。Go 绑定由 Wails 生成；`frontend/wailsjs/` 不是手工接口真源。
 
 代表入口：[`main.go`](../../../RemoteSend/main.go)、[`app.go`](../../../RemoteSend/app.go)、[`shell/command.cpp`](../../../RemoteSend/shell/command.cpp)、[`AppxManifest.xml`](../../../RemoteSend/build/windows/AppxManifest.xml)、[`internal/integration/`](../../../RemoteSend/internal/integration/)。
@@ -21,6 +22,8 @@
 - 前端 [`operations.ts`](../../../RemoteSend/frontend/src/operations.ts) 统一拥有上传/浏览快照路由、同一操作的版本比较、当前挑战、浏览打开/释放与关闭失败重试；[`useOperations.ts`](../../../RemoteSend/frontend/src/useOperations.ts) 负责 Wails 订阅、窗口关闭通知和页面生命周期释放。`App.tsx` 只组合表单与用户动作，`DirectoryPicker.tsx` 只维护目录展示和选择；不能把浏览连接的释放顺序重新交回页面组件。
 - [`transfer.go`](../../../RemoteSend/internal/remotesend/transfer.go) 拥有任务生命周期与串行挑战；[`batch.go`](../../../RemoteSend/internal/remotesend/batch.go) 负责有界调度、连接复用及任务级重连预算；[`commit.go`](../../../RemoteSend/internal/remotesend/commit.go) 集中单文件安全提交、未知提交的只读核实、重试证据恢复及清理记录更新。提交证据是 `File` 的私有按值状态，不能泄漏到批量调度或 Wails 契约；本地来源身份与链接授权仍由 `local_source.go` 独立负责。
 - [`events.go`](../../../RemoteSend/internal/remotesend/events.go) 与 [`progress.go`](../../../RemoteSend/internal/remotesend/progress.go) 拥有上传增量进度：只对变化文件更新任意精度字节统计，完整列表在初始、扫描替换、终态和主动快照时发送；普通文件状态及字节每 200ms 合并，任务首次多块写确认立即可见，挑战和任务状态立即送达。差量携带 baseRevision、fileUpdates，前端 `operations.ts` 按版本合并，缺失前序时查询完整快照，查询失败显式呈现；旧操作回包不能覆盖新任务。
+
+- [`receive.go`](../../../RemoteSend/internal/remotesend/receive.go) 拥有单文件获取会话：浏览与下载共用一个已认证连接，只接受当前已列出的普通文件，结束即释放；[`download_windows.go`](../../../RemoteSend/internal/remotesend/download_windows.go) 固定接收目录句柄，以相对子项排他创建临时文件，拒绝本地目录/重解析点同名目标，使用句柄重命名提交，不先删除旧文件。
 
 ## 数据与外部副作用
 
@@ -36,6 +39,8 @@
 - 覆盖不能先删除旧文件；先上传独占临时文件，提交前重检目标，确认后安全提交。服务器能力不足或提交结果不确定必须明确失败，不能通过危险回退模拟成功。
 - 远程目录选择复用只读 SFTP 会话：管理窗口跨层级多选加入未保存常用目录，发送窗口单选直接用于发送。发送浏览只从 Store 按 ID 取得已保存服务器；两个模式均按层级读取、关闭即释放，不创建、删除或递归扫描远程目录。上传/测试与浏览使用独立 Engine 保留上传结果、清理残留和重试，operationId 路由挑战与取消；两种操作不得同时启动。
 - 发送位置独立记忆上次服务器及每个服务器的目录，不修改常用目录表单或保存秘密。使用与配置相同的跨进程锁，锁内重读合并并原子替换，不能用单窗口旧快照覆盖其他目标的选择；损坏记录不静默覆盖。恢复先验证服务器仍存在，历史目录优先于默认目录，不自动连接或发送。代表入口：[`selection.go`](../../../RemoteSend/internal/remotesend/selection.go)。
+- 获取窗口只从 Store 按 ID 取得保存的服务器，不信任页面连接字段；本地接收目录来自 Shell 私有请求而非页面。只读远端，文件目录用于导航、符号链接与特殊文件禁用；远端列出/打开/读后核对类型、规范位置、大小与时间，不能宣称远端文件系统快照或端到端摘要校验。Windows 保留名、路径分隔符、ADS、尾随点/空格等文件名拒绝，不自动执行下载内容。
+- 获取先写同目录独占随机临时文件，完成长度与远端前后状态核对、Sync 后才安全重命名；存在本地普通文件需明确覆盖确认，没有授权不能覆盖。取消/断线不提交，清理失败的本地路径由窗口级 LocalCleanup 保存，重新连接不能抹去，退出前提醒；获取不自动重连或断点续传。
 - 当前用户会话内的目标锁只协调可识别为相同连接与路径的本应用任务，不代表跨账号、路径别名、其他客户端或远端物理文件的全局锁。
 
 所有者：[`internal/remotesend/config.go`](../../../RemoteSend/internal/remotesend/config.go)、[`connection.go`](../../../RemoteSend/internal/remotesend/connection.go)、[`browser.go`](../../../RemoteSend/internal/remotesend/browser.go)、[`commit.go`](../../../RemoteSend/internal/remotesend/commit.go)、[`platform_windows.go`](../../../RemoteSend/internal/remotesend/platform_windows.go)。这些规则用于防止把便捷发送工具扩成驻留同步服务，或为兼容服务器而牺牲远程旧文件与认证安全；普通字段和状态定义直接以代码为准。

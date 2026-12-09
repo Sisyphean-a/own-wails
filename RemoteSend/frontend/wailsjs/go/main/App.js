@@ -46,8 +46,16 @@ export function OpenManager() {
   return window['go']['main']['App']['OpenManager']();
 }
 
+export function OpenReceiver(arg1) {
+  return window['go']['main']['App']['OpenReceiver'](arg1);
+}
+
 export function ReadRemoteDirectory(arg1) {
   return window['go']['main']['App']['ReadRemoteDirectory'](arg1);
+}
+
+export function ReceiveFile(arg1) {
+  return window['go']['main']['App']['ReceiveFile'](arg1);
 }
 
 export function RememberSendTarget(arg1) {

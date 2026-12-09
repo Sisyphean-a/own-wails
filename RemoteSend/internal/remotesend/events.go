@@ -19,6 +19,7 @@ func (e *Engine) enqueueLocked(full bool) bool {
 	s := e.snapshot
 	s.Progress = e.progress.snapshot()
 	s.Cleanup = append([]CleanupArtifact{}, e.cleanup...)
+	s.LocalCleanup = append([]string{}, e.localCleanup...)
 	s.LocalLinks = append([]LocalLink{}, s.LocalLinks...)
 	if full || s.Kind != "upload" {
 		s.Files = append([]File{}, s.Files...)

@@ -84,6 +84,20 @@ export namespace remotesend {
 	        this.details = source["details"];
 	    }
 	}
+	export class ReceiveInput {
+	    operationId: string;
+	    remotePath: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ReceiveInput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.operationId = source["operationId"];
+	        this.remotePath = source["remotePath"];
+	    }
+	}
 	export class Result {
 	    ok: boolean;
 	    data?: any;

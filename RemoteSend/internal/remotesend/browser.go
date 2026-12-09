@@ -5,6 +5,7 @@ import (
 	"os"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -15,9 +16,12 @@ type BrowserLocation struct {
 	Parent string `json:"parent"`
 }
 type RemoteDirectory struct {
-	Name   string `json:"name"`
-	Path   string `json:"path"`
-	IsLink bool   `json:"isLink"`
+	Name        string `json:"name"`
+	IsDirectory bool   `json:"isDirectory"`
+	SizeBytes   string `json:"sizeBytes"`
+	Selectable  bool   `json:"selectable"`
+	Path        string `json:"path"`
+	IsLink      bool   `json:"isLink"`
 }
 type DirectoryPage struct {
 	Path    string            `json:"path"`
@@ -29,6 +33,7 @@ type directorySession struct {
 	mu         sync.Mutex
 	ctx        context.Context
 	connection *connection
+	files      map[string]os.FileInfo
 	home       string
 }
 type BrowserReadInput struct {
@@ -107,7 +112,7 @@ func (e *Engine) OpenBrowser(input TestInput) (Snapshot, error) {
 func (e *Engine) browserFor(id string) (*directorySession, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.snapshot.OperationID != id || e.snapshot.Kind != "browse" || !e.running || e.snapshot.State != "browsing" || e.browser == nil {
+	if e.snapshot.OperationID != id || (e.snapshot.Kind != "browse" && e.snapshot.Kind != "receive") || !e.running || e.snapshot.State != "browsing" || e.browser == nil {
 		return nil, Failure("BROWSER_CLOSED", "目录浏览会话尚未就绪或已关闭，请重新打开")
 	}
 	return e.browser, nil
@@ -150,6 +155,7 @@ func (e *Engine) ReadDirectory(input BrowserReadInput) (DirectoryPage, error) {
 		return DirectoryPage{}, Failure("REMOTE_PATH_FAILED", "无法列出此目录，请检查读取权限；已选目录仍保留")
 	}
 	page := DirectoryPage{Path: canonical, Home: session.home, Parent: remoteParent(canonical), Entries: []RemoteDirectory{}}
+	listedFiles := make(map[string]os.FileInfo)
 	for _, entry := range entries {
 		name := entry.Name()
 		if name == "." || name == ".." {
@@ -159,10 +165,14 @@ func (e *Engine) ReadDirectory(input BrowserReadInput) (DirectoryPage, error) {
 			return DirectoryPage{}, Failure("REMOTE_PATH_FAILED", "服务器返回了无效的目录名称")
 		}
 		link := entry.Mode()&os.ModeSymlink != 0
-		if entry.IsDir() || link {
-			page.Entries = append(page.Entries, RemoteDirectory{Name: name, Path: path.Join(canonical, name), IsLink: link})
+		if entry.Mode().IsRegular() {
+			listedFiles[path.Join(canonical, name)] = entry
+		}
+		if entry.IsDir() || link || e.receiveBrowser() {
+			page.Entries = append(page.Entries, RemoteDirectory{Name: name, Path: path.Join(canonical, name), IsLink: link, IsDirectory: entry.IsDir(), Selectable: entry.Mode().IsRegular(), SizeBytes: strconv.FormatInt(entry.Size(), 10)})
 		}
 	}
+	session.files = listedFiles
 	sort.Slice(page.Entries, func(i, j int) bool {
 		a, b := strings.ToLower(page.Entries[i].Name), strings.ToLower(page.Entries[j].Name)
 		if a == b {

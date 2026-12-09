@@ -25,6 +25,8 @@ const CLSID ClassicCommandID = {0xe55b32ad,
                                 0x9765,
                                 0x45ec,
                                 {0x98, 0x31, 0x55, 0x09, 0x5c, 0x12, 0xcf, 0xb9}};
+const CLSID ReceiveCommandID = {0xf1560fb4,0x5bf1,0x43bf,{0x9e,0x5b,0x76,0xa9,0x4a,0xc3,0x80,0x5e}};
+const CLSID ClassicReceiveCommandID = {0x322e4c39,0xbc57,0x4384,{0x97,0x6e,0x56,0x4a,0xc9,0x83,0xd5,0xb1}};
 struct Failure {
   HRESULT hr;
   std::wstring message;
@@ -129,12 +131,13 @@ std::string JsonString(const std::wstring &value) {
   }
   return out + "\"";
 }
-void Send(IShellItemArray *items) {
-  if (!items)
+void Send(IShellItemArray *items, const std::wstring &receiveDirectory = L"") {
+  const bool receive = !receiveDirectory.empty();
+  if (!items && !receive)
     throw Failure{E_INVALIDARG, L"没有选中的文件"};
   DWORD count{};
-  CheckHR(items->GetCount(&count), L"无法读取所选文件");
-  if (!count)
+  if (!receive) CheckHR(items->GetCount(&count), L"无法读取所选文件");
+  if (!count && !receive)
     throw Failure{E_INVALIDARG, L"没有选中的文件"};
   GUID id{};
   CheckHR(CoCreateGuid(&id), L"无法创建任务编号");
@@ -157,7 +160,9 @@ void Send(IShellItemArray *items) {
       body += ",";
     body += JsonString(raw);
   }
-  body += "]}";
+  body += "]";
+  if (receive) body += ",\"mode\":\"receive\",\"localDirectory\":" + JsonString(receiveDirectory);
+  body += "}";
   PWSTR rawRoot{};
   CheckHR(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr,
                                &rawRoot),
@@ -196,7 +201,7 @@ void Send(IShellItemArray *items) {
         std::filesystem::path(ModulePath()).parent_path().wstring();
     std::wstring executable = install + L"\\RemoteSend.exe";
     std::wstring command =
-        L"\"" + executable + L"\" --send --request \"" + request + L"\"";
+        L"\"" + executable + (receive ? L"\" --receive --request \"" : L"\" --send --request \"") + request + L"\"";
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
@@ -215,13 +220,30 @@ void Send(IShellItemArray *items) {
   }
 }
 class Command final
-    : public RuntimeClass<RuntimeClassFlags<ClassicCom>, IExplorerCommand> {
+    : public RuntimeClass<RuntimeClassFlags<ClassicCom>, IExplorerCommand, IObjectWithSite> {
   CLSID classID;
+  ComPtr<IUnknown> site;
+  bool receiving() const { return classID == ReceiveCommandID || classID == ClassicReceiveCommandID; }
+  std::wstring folder() {
+    ComPtr<IServiceProvider> services; if (!site || FAILED(site.As(&services))) return L"";
+    ComPtr<IFolderView> folders;
+    if(FAILED(services->QueryService(SID_SFolderView,IID_PPV_ARGS(&folders)))) {
+      ComPtr<IShellBrowser> browser; if (FAILED(services->QueryService(SID_STopLevelBrowser,IID_PPV_ARGS(&browser)))) return L"";
+      ComPtr<IShellView> view; if (FAILED(browser->QueryActiveShellView(&view))) return L"";
+      if (FAILED(view.As(&folders))) return L"";
+    }
+    ComPtr<IShellFolder> shellFolder; if (FAILED(folders->GetFolder(IID_PPV_ARGS(&shellFolder)))) return L"";
+    ComPtr<IShellItem> item; if (FAILED(SHGetItemFromObject(shellFolder.Get(),IID_PPV_ARGS(&item)))) return L"";
+    PWSTR raw{}; if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&raw))) return L"";
+    std::wstring result(raw);CoTaskMemFree(raw);return result;
+  }
 public:
+  IFACEMETHODIMP SetSite(IUnknown *newSite) override { site=newSite; return S_OK; }
+  IFACEMETHODIMP GetSite(REFIID iid,void **output) override { return site ? site.CopyTo(iid,output) : E_FAIL; }
   explicit Command(REFCLSID id) : classID(id) { ++objects; }
   ~Command() { --objects; }
   IFACEMETHODIMP GetTitle(IShellItemArray *, LPWSTR *output) override {
-    return SHStrDupW(L"发送到远程服务器", output);
+    return SHStrDupW(receiving() ? L"从远程服务器获取文件" : L"发送到远程服务器", output);
   }
   IFACEMETHODIMP GetIcon(IShellItemArray *, LPWSTR *output) override {
     try {
@@ -232,7 +254,7 @@ public:
     }
   }
   IFACEMETHODIMP GetToolTip(IShellItemArray *, LPWSTR *output) override {
-    return SHStrDupW(L"选择服务器并通过 SFTP 发送文件", output);
+    return SHStrDupW(receiving() ? L"选择远程文件并获取到当前文件夹" : L"选择服务器并通过 SFTP 发送文件", output);
   }
   IFACEMETHODIMP GetCanonicalName(GUID *output) override {
     if (!output)
@@ -245,13 +267,18 @@ public:
     if (!output)
       return E_POINTER;
     DWORD count{};
+    if (receiving()) { *output = folder().empty() ? ECS_HIDDEN : ECS_ENABLED; return S_OK; }
     *output = items && SUCCEEDED(items->GetCount(&count)) && count ? ECS_ENABLED
                                                                    : ECS_HIDDEN;
     return S_OK;
   }
   IFACEMETHODIMP Invoke(IShellItemArray *items, IBindCtx *) override {
     try {
-      Send(items);
+      if (receiving()) {
+        auto directory=folder();
+        if(directory.empty()) throw Failure{E_INVALIDARG,L"无法取得当前文件夹，请在普通文件夹空白处重试"};
+        Send(nullptr,directory);
+      } else Send(items);
       return S_OK;
     } catch (const Failure &e) {
       MessageBoxW(nullptr, e.message.c_str(), L"发送到远程服务器",
@@ -311,7 +338,7 @@ STDAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **value) {
   if (!value)
     return E_POINTER;
   *value = nullptr;
-  if (clsid != CommandID && clsid != ClassicCommandID)
+  if (clsid != CommandID && clsid != ClassicCommandID && clsid != ReceiveCommandID && clsid != ClassicReceiveCommandID)
     return CLASS_E_CLASSNOTAVAILABLE;
   auto factory = Make<Factory>(clsid);
   return factory ? factory.CopyTo(iid, value) : E_OUTOFMEMORY;

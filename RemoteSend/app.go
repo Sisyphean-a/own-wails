@@ -14,6 +14,7 @@ import (
 )
 
 type Bootstrap struct {
+	LocalDirectory string             `json:"localDirectory"`
 	Mode           string             `json:"mode"`
 	Files          []core.File        `json:"files"`
 	Settings       core.Settings      `json:"settings"`
@@ -84,7 +85,7 @@ func (a *App) GetBootstrap() core.Result {
 		settings = core.Settings{SchemaVersion: 1, Servers: []core.Server{}}
 	}
 	selection, selectionErr := a.store.ReadSendSelection()
-	return core.Success(Bootstrap{Mode: a.launch.Mode, Files: a.launch.Files, Settings: settings, ConfigError: core.AsFault(err), SendSelection: selection, SelectionError: core.AsFault(selectionErr)})
+	return core.Success(Bootstrap{LocalDirectory: a.launch.LocalDirectory, Mode: a.launch.Mode, Files: a.launch.Files, Settings: settings, ConfigError: core.AsFault(err), SendSelection: selection, SelectionError: core.AsFault(selectionErr)})
 }
 func (a *App) GetIntegrationStatus() core.Result {
 	if a.launch.Mode != "manage" {
@@ -189,8 +190,8 @@ func (a *App) OpenDirectoryBrowser(input core.TestInput) core.Result {
 	if a.closing || a.engine.Busy() {
 		return core.ResultOf(nil, core.Failure("TASK_BUSY", "请先结束当前操作"))
 	}
-	if a.launch.Mode == "send" {
-		// Rule: 发送窗口只能使用已保存的服务器和凭据，不能让页面提交的连接字段替换真实目标。
+	if a.launch.Mode == "send" || a.launch.Mode == "receive" {
+		// Rule: 发送和获取窗口只能使用已保存的服务器与凭据。
 		server, err := a.store.Find(input.Server.ID)
 		if err != nil {
 			return core.ResultOf(nil, err)
@@ -200,8 +201,27 @@ func (a *App) OpenDirectoryBrowser(input core.TestInput) core.Result {
 	s, err := a.browserEngine.OpenBrowser(input)
 	return core.ResultOf(s, err)
 }
+func (a *App) OpenReceiver(serverID string) core.Result {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closing || a.launch.Mode != "receive" || a.busy() {
+		return core.ResultOf(nil, core.Failure("TASK_BUSY", "请先结束当前获取或连接操作"))
+	}
+	server, err := a.store.Find(serverID)
+	if err != nil {
+		return core.ResultOf(nil, err)
+	}
+	snapshot, err := a.engine.OpenReceiver(server, a.launch.LocalDirectory)
+	return core.ResultOf(snapshot, err)
+}
+func (a *App) ReceiveFile(input core.ReceiveInput) core.Result {
+	if a.launch.Mode != "receive" {
+		return core.ResultOf(nil, core.Failure("INVALID_INPUT", "请从文件夹空白处右键打开获取窗口"))
+	}
+	return core.ResultOf(nil, a.engine.ReceiveFile(input))
+}
 func (a *App) ReadRemoteDirectory(input core.BrowserReadInput) core.Result {
-	page, err := a.browserEngine.ReadDirectory(input)
+	page, err := a.operationEngine(input.OperationID).ReadDirectory(input)
 	return core.ResultOf(page, err)
 }
 func (a *App) ResolveRemoteDirectories(input core.BrowserSelectionInput) core.Result {
@@ -283,11 +303,14 @@ func (a *App) Exit() core.Result {
 		snapshot, err := a.engine.Snapshot("")
 		if err == nil {
 			paths := []string{}
+			for _, p := range snapshot.LocalCleanup {
+				paths = append(paths, "本地："+p)
+			}
 			for _, artifact := range snapshot.Cleanup {
 				paths = append(paths, artifact.ServerName+" ["+artifact.Endpoint+"] "+artifact.Path)
 			}
 			if len(paths) > 0 {
-				_, dialogErr := wruntime.MessageDialog(a.ctx, wruntime.MessageDialogOptions{Type: wruntime.WarningDialog, Title: "远程临时文件未清理", Message: "以下位置尚未确认清理，可按 Ctrl+C 复制此提示：\n" + strings.Join(paths, "\n")})
+				_, dialogErr := wruntime.MessageDialog(a.ctx, wruntime.MessageDialogOptions{Type: wruntime.WarningDialog, Title: "临时文件未清理", Message: "以下位置尚未确认清理，可按 Ctrl+C 复制此提示：\n" + strings.Join(paths, "\n")})
 				if dialogErr != nil {
 					a.mu.Lock()
 					a.closing = false

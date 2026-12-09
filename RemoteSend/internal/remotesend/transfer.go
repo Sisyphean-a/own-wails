@@ -25,8 +25,10 @@ type Engine struct {
 	idleUpload        *connection
 	idleServer        Server
 	cleanup           []CleanupArtifact
+	localCleanup      []string
 	cancel            context.CancelFunc
 	done              chan struct{}
+	receive           chan receiveRequest
 	pending           chan Answer
 	emit              func(Snapshot)
 }
@@ -36,8 +38,9 @@ func (e *Engine) copyLocked() Snapshot {
 	s := e.snapshot
 	s.Files = append([]File{}, s.Files...)
 	s.Cleanup = append([]CleanupArtifact{}, e.cleanup...)
+	s.LocalCleanup = append([]string{}, e.localCleanup...)
 	s.LocalLinks = append([]LocalLink{}, s.LocalLinks...)
-	if s.Kind == "upload" {
+	if s.Kind == "upload" || s.Kind == "receive" {
 		s.Progress = e.progress.snapshot()
 	}
 	return s

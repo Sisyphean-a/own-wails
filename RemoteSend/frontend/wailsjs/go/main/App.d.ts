@@ -24,7 +24,11 @@ export function OpenDirectoryBrowser(arg1:remotesend.TestInput):Promise<remotese
 
 export function OpenManager():Promise<remotesend.Result>;
 
+export function OpenReceiver(arg1:string):Promise<remotesend.Result>;
+
 export function ReadRemoteDirectory(arg1:remotesend.BrowserReadInput):Promise<remotesend.Result>;
+
+export function ReceiveFile(arg1:remotesend.ReceiveInput):Promise<remotesend.Result>;
 
 export function RememberSendTarget(arg1:remotesend.SendTarget):Promise<remotesend.Result>;
 

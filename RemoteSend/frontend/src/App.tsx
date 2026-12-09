@@ -11,6 +11,7 @@ import * as api from "./api";
 import { Modal } from "./Modal";
 import { PrivateKeyField } from "./PrivateKeyField";
 import { IntegrationPanel } from "./IntegrationPanel";
+import { ReceivePanel } from "./ReceivePanel";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { terminal } from "./operations";
 import { useOperations } from "./useOperations";
@@ -287,7 +288,7 @@ export default function App() {
     }
   }, []);
   useEffect(() => {
-    if (boot?.mode !== "send") return;
+    if (boot?.mode !== "send" && boot?.mode !== "receive") return;
     const onFocus = () => {
       void refresh();
     };
@@ -463,23 +464,19 @@ export default function App() {
     );
   return (
     <main className={"app " + boot.mode}>
-      <header className="topbar">
+      <header className={"topbar" + (boot.mode === "receive" ? " receive-topbar" : "")}>
         <div>
-          <h1>{boot.mode === "send" ? "发送文件" : "服务器管理"}</h1>
-          <p className="context">
-            {boot.mode === "send"
-              ? files.length + " 个文件或目录"
-              : current?.name || "服务器与常用目录"}
+          <h1>{boot.mode === "receive" ? "获取文件" : boot.mode === "send" ? "发送文件" : "服务器管理"}</h1>
+          <p className="context" title={boot.mode === "receive" ? boot.localDirectory : undefined}>
+            {boot.mode === "receive" ? <><span>保存到 · </span><strong className="destination-path">{boot.localDirectory}</strong></> : boot.mode === "send" ? files.length + " 个文件或目录" : current?.name || "服务器与常用目录"}
           </p>
         </div>
-        <span className="muted">
-          {boot.mode === "send" ? "SFTP" : "RemoteSend"}
-        </span>
+        <span className="muted">{boot.mode === "send" || boot.mode === "receive" ? "SFTP" : "RemoteSend"}</span>
       </header>
       {boot.mode === "manage" && (
         <IntegrationPanel disabled={busy || working} />
       )}
-      {boot.mode === "send" ? (
+      {boot.mode === "receive" ? <ReceivePanel boot={boot} settings={settings} snapshot={operationSnapshot} working={working} error={error} run={run} runOperation={runOperation} onOpenManager={() => void run(api.manager)} /> : boot.mode === "send" ? (
         <>
           <section className="target-bar" aria-busy={working}>
             <div className="target-grid">
@@ -1236,6 +1233,7 @@ export default function App() {
                     algorithm: "算法",
                     fingerprint: "SHA-256 指纹",
                     remotePath: "远程文件",
+                    localPath: "本地文件",
                     authType: "认证方式",
                   }[key] ?? key}
                 </dt>
@@ -1327,7 +1325,7 @@ export default function App() {
         <Modal
           title={
             busy
-              ? snapshot?.kind === "upload"
+              ? snapshot?.kind === "receive" ? "取消获取并退出？" : snapshot?.kind === "upload"
                 ? "取消上传并退出？"
                 : "取消连接操作并退出？"
               : dirty
@@ -1338,7 +1336,7 @@ export default function App() {
         >
           <p>
             {busy
-              ? snapshot?.kind === "upload"
+              ? snapshot?.kind === "receive" ? "已获取成功的文件保留，未完成文件将尝试清理。" : snapshot?.kind === "upload"
                 ? "已发送成功的文件保留，未完成文件将尝试清理。"
                 : dirty
                   ? "连接操作将取消，未保存的配置会丢失。"

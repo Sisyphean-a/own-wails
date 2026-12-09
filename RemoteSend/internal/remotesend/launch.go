@@ -13,20 +13,23 @@ import (
 )
 
 type Launch struct {
-	Mode  string
-	Files []File
+	Mode           string
+	LocalDirectory string
+	Files          []File
 }
 type request struct {
-	Version   int      `json:"version"`
-	RequestID string   `json:"requestId"`
-	Files     []string `json:"files"`
+	Version        int      `json:"version"`
+	RequestID      string   `json:"requestId"`
+	LocalDirectory string   `json:"localDirectory"`
+	Mode           string   `json:"mode"`
+	Files          []string `json:"files"`
 }
 
 func ParseLaunch(args []string, root string) (Launch, error) {
 	if len(args) == 0 || (len(args) == 1 && args[0] == "--manage") {
 		return Launch{Mode: "manage", Files: []File{}}, nil
 	}
-	if len(args) != 3 || args[0] != "--send" || args[1] != "--request" {
+	if len(args) != 3 || (args[0] != "--send" && args[0] != "--receive") || args[1] != "--request" {
 		return Launch{}, fmt.Errorf("启动参数无效，请从右键菜单发送文件")
 	}
 	p := args[2]
@@ -60,8 +63,21 @@ func ParseLaunch(args []string, root string) (Launch, error) {
 	if err = decoder.Decode(&extra); err != io.EOF {
 		return Launch{}, fmt.Errorf("任务清单包含多余数据")
 	}
-	if req.Version != 1 || req.RequestID != id || len(req.Files) == 0 {
-		return Launch{}, fmt.Errorf("任务清单版本、编号或文件列表无效")
+	if req.Version != 1 || req.RequestID != id {
+		return Launch{}, fmt.Errorf("任务清单版本或编号无效")
+	}
+	if args[0] == "--receive" {
+		if req.Mode != "receive" || len(req.Files) != 0 || !filepath.IsAbs(req.LocalDirectory) {
+			return Launch{}, fmt.Errorf("获取任务缺少有效的本地目录")
+		}
+		info, err := os.Stat(req.LocalDirectory)
+		if err != nil || !info.IsDir() {
+			return Launch{}, fmt.Errorf("本地接收目录不可访问")
+		}
+		return Launch{Mode: "receive", LocalDirectory: filepath.Clean(req.LocalDirectory), Files: []File{}}, nil
+	}
+	if req.Mode != "" || len(req.Files) == 0 || req.LocalDirectory != "" {
+		return Launch{}, fmt.Errorf("发送任务文件列表无效")
 	}
 	result := Launch{Mode: "send", Files: make([]File, 0, len(req.Files))}
 	for _, p := range req.Files {

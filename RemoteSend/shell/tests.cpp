@@ -36,6 +36,15 @@ std::wstring Attribute(IXmlReader *reader, const wchar_t *name) {
   Check(reader->MoveToElement());
   return result;
 }
+class FolderSite final : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IServiceProvider> {
+  ComPtr<IFolderView> folders;
+public:
+  explicit FolderSite(IFolderView *view):folders(view){}
+  IFACEMETHODIMP QueryService(REFGUID service,REFIID iid,void **output) override {
+    if(service!=SID_SFolderView){*output=nullptr;return E_NOINTERFACE;}
+    return folders.CopyTo(iid,output);
+  }
+};
 int wmain(int argc, wchar_t **argv) {
   try {
     if (argc != 3)
@@ -51,26 +60,32 @@ int wmain(int argc, wchar_t **argv) {
                               DtdProcessing_Prohibit));
     Check(reader->SetInput(stream.Get()));
     CLSID classID{}, verbID{};
-    bool hasClass = false, hasVerb = false;
+    bool hasClass = false, hasVerb = false, hasReceiveClass = false, hasReceiveVerb = false;
+    std::wstring itemType;
     XmlNodeType type{};
     while (reader->Read(&type) == S_OK) {
       if (type != XmlNodeType_Element)
         continue;
       const wchar_t *name{};
       Check(reader->GetLocalName(&name, nullptr));
+      if(std::wstring(name)==L"ItemType") itemType=Attribute(reader.Get(),L"Type");
       if (std::wstring(name) == L"Class") {
         auto id = Attribute(reader.Get(), L"Id");
+        if(id==L"F1560FB4-5BF1-43BF-9E5B-76A94AC3805E") hasReceiveClass=true;
+        if(id!=L"8A4C8442-356C-4EBB-B811-219944210461") continue;
         // Rule: manifest 的 GUID 不带括号，COM 字符串解析需要括号。
         Check(CLSIDFromString((L"{" + id + L"}").c_str(), &classID));
         hasClass = true;
       }
       if (std::wstring(name) == L"Verb") {
         auto id = Attribute(reader.Get(), L"Clsid");
+        if(id==L"F1560FB4-5BF1-43BF-9E5B-76A94AC3805E" && itemType==L"Directory\\Background") hasReceiveVerb=true;
+        if(id!=L"8A4C8442-356C-4EBB-B811-219944210461") continue;
         Check(CLSIDFromString((L"{" + id + L"}").c_str(), &verbID));
         hasVerb = true;
       }
     }
-    if (!hasClass || !hasVerb || classID != verbID)
+    if (!hasClass || !hasVerb || !hasReceiveClass || !hasReceiveVerb || classID != verbID)
       throw std::runtime_error("manifest COM/verb CLSIDs differ");
     Library library{LoadLibraryExW(argv[1], nullptr,
                                    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
@@ -133,6 +148,31 @@ int wmain(int argc, wchar_t **argv) {
       Check(command->GetFlags(&flags));
       if (flags & ECF_HASSUBCOMMANDS)
         throw std::runtime_error("unexpected submenu");
+    }
+    for(const auto *id:{L"{F1560FB4-5BF1-43BF-9E5B-76A94AC3805E}",L"{322E4C39-BC57-4384-976E-564AC983D5B1}"}) {
+      CLSID receiveID{};Check(CLSIDFromString(id,&receiveID));
+      ComPtr<IClassFactory> factory;Check(getClass(receiveID,IID_PPV_ARGS(&factory)));
+      ComPtr<IExplorerCommand> command;Check(factory->CreateInstance(nullptr,IID_PPV_ARGS(&command)));
+      ComPtr<IObjectWithSite> site;Check(command.As(&site));
+      Check(site->SetSite(nullptr));
+      EXPCMDSTATE state{};Check(command->GetState(nullptr,FALSE,&state));
+      if(state!=ECS_HIDDEN)throw std::runtime_error("receive without folder site enabled");
+      ComPtr<IShellFolder> desktop,folder;Check(SHGetDesktopFolder(&desktop));
+      PIDLIST_ABSOLUTE folderID{};
+      auto directory=std::filesystem::absolute(std::filesystem::path(argv[1])).parent_path().lexically_normal().make_preferred().wstring();
+      Check(SHParseDisplayName(directory.c_str(),nullptr,&folderID,0,nullptr));
+      auto bindResult=desktop->BindToObject(folderID,nullptr,IID_PPV_ARGS(&folder));CoTaskMemFree(folderID);Check(bindResult);
+      SFV_CREATE create{};create.cbSize=sizeof(create);create.pshf=folder.Get();
+      ComPtr<IShellView> view;Check(SHCreateShellFolderView(&create,&view));
+      ComPtr<IFolderView> folderView;Check(view.As(&folderView));
+      auto folderSite=Microsoft::WRL::Make<FolderSite>(folderView.Get());
+      Check(site->SetSite(folderSite.Get()));
+      Check(command->GetState(nullptr,FALSE,&state));
+      if(state!=ECS_ENABLED)throw std::runtime_error("folder background receive command disabled");
+      Check(site->SetSite(nullptr));
+      PWSTR title{};Check(command->GetTitle(nullptr,&title));
+      bool correct=title && std::wstring(title)==L"从远程服务器获取文件";CoTaskMemFree(title);
+      if(!correct)throw std::runtime_error("missing receive command title");
     }
     if (canUnload() != S_OK)
       throw std::runtime_error("COM objects not released");

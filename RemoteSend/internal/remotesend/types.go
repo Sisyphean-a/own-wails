@@ -137,6 +137,7 @@ type Snapshot struct {
 	RemoteDirectory      string            `json:"remoteDirectory"`
 	Files                []File            `json:"files"`
 	Cleanup              []CleanupArtifact `json:"cleanup"`
+	LocalCleanup         []string          `json:"localCleanup"`
 	Browser              *BrowserLocation  `json:"browser"`
 	Progress             TransferProgress  `json:"progress"`
 	Challenge            *Challenge        `json:"challenge"`

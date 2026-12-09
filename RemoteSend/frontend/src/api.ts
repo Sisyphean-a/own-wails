@@ -93,6 +93,7 @@ export interface Snapshot {
   challenge: Challenge | null;
   browser: BrowserLocation | null;
   cleanup: CleanupArtifact[];
+  localCleanup: string[];
   error: Fault | null;
 }
 export interface BrowserLocation {
@@ -101,6 +102,9 @@ export interface BrowserLocation {
   parent: string;
 }
 export interface RemoteDirectory {
+  isDirectory: boolean;
+  sizeBytes: string;
+  selectable: boolean;
   name: string;
   path: string;
   isLink: boolean;
@@ -122,7 +126,8 @@ export async function rememberTarget(
   );
 }
 export interface Bootstrap {
-  mode: "manage" | "send";
+  mode: "manage" | "send" | "receive";
+  localDirectory: string;
   files: FileItem[];
   settings: Settings;
   configError: Fault | null;
@@ -203,6 +208,12 @@ export async function openBrowser(server: Server, secret: string | null) {
   return unwrap<Snapshot>(
     go.OpenDirectoryBrowser(new models.TestInput({ server, secret })),
   );
+}
+export async function openReceiver(serverId: string) {
+  return unwrap<Snapshot>(go.OpenReceiver(serverId));
+}
+export async function receiveFile(operationId: string, remotePath: string) {
+  return unwrap<void>(go.ReceiveFile(new models.ReceiveInput({ operationId, remotePath })));
 }
 export async function readDirectory(operationId: string, path: string) {
   return unwrap<DirectoryPage>(

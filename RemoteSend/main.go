@@ -28,7 +28,7 @@ func main() {
 	}
 	app := newApp(root, launch)
 	width, height, minW, minH := 1100, 700, 1100, 700
-	if launch.Mode == "send" {
+	if launch.Mode == "send" || launch.Mode == "receive" {
 		width, height, minW, minH = 760, 620, 640, 480
 	}
 	opts := &options.App{
@@ -38,6 +38,9 @@ func main() {
 		OnStartup:        app.startup, OnBeforeClose: app.beforeClose, OnShutdown: app.shutdown,
 		Bind:    []interface{}{app},
 		Windows: &windows.Options{Theme: windows.Dark},
+	}
+	if launch.Mode == "receive" {
+		opts.Title = "从远程服务器获取文件"
 	}
 	if launch.Mode == "manage" {
 		sid, err := core.UserSID()
