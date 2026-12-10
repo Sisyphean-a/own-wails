@@ -466,15 +466,15 @@ export default function App() {
     );
   return (
     <main className={"app " + boot.mode}>
-      <header className={"topbar" + (boot.mode === "receive" ? " receive-topbar" : "")}>
+      {boot.mode !== "manage" && <header className={"topbar" + (boot.mode === "receive" ? " receive-topbar" : "")}>
         <div>
-          <h1>{boot.mode === "receive" ? "获取文件" : boot.mode === "send" ? "发送文件" : "服务器管理"}</h1>
+          <h1>{boot.mode === "receive" ? "获取文件" : "发送文件"}</h1>
           <p className="context" title={boot.mode === "receive" ? boot.localDirectory : undefined}>
-            {boot.mode === "receive" ? <><span>保存到 · </span><strong className="destination-path">{boot.localDirectory}</strong></> : boot.mode === "send" ? files.length + " 个文件或目录" : current?.name || "服务器与常用目录"}
+            {boot.mode === "receive" ? <><span>保存到 · </span><strong className="destination-path">{boot.localDirectory}</strong></> : files.length + " 个文件或目录"}
           </p>
         </div>
-        <span className="muted">{boot.mode === "send" || boot.mode === "receive" ? "SFTP" : "RemoteSend"}</span>
-      </header>
+        <span className="muted">SFTP</span>
+      </header>}
       {boot.mode === "manage" && <>
         <IntegrationPanel disabled={busy || working} />
         <section className="configuration-transfer" aria-label="配置迁移">
@@ -749,9 +749,6 @@ export default function App() {
                     </button>
                   ))}
               </nav>
-              <div className="sidebar-status">
-                {settings.servers.length} 台服务器 · 按需运行
-              </div>
             </aside>
             <section className="editor" aria-label="服务器配置">
               <ErrorBox
