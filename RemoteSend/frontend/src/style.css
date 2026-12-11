@@ -1026,7 +1026,9 @@ dialog.directory-picker[open] {
 .receive-feedback-title > span,
 .receive-feedback-detail { color: var(--secondary); font-variant-numeric: tabular-nums; }
 .receive-feedback-title > span { flex: none; white-space: nowrap; }
-.receive-feedback progress { width: 100%; height: 4px; accent-color: var(--primary); }
+.receive-feedback progress { appearance: none; width: 100%; height: 4px; border: 0; border-radius: 999px; overflow: hidden; }
+.receive-feedback progress::-webkit-progress-bar { background: var(--line); }
+.receive-feedback progress::-webkit-progress-value { background: var(--primary); }
 .receive-feedback .field-error { overflow-wrap: anywhere; max-height: 64px; overflow: auto; }
 .receive-cleanup { display: block; user-select: text; }
 .receive-actions { flex: none; }
