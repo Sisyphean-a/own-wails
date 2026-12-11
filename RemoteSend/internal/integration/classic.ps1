@@ -44,7 +44,7 @@ function Test-ClassicMenu([string]$Directory) {
  $snapshot=Read-ClassicMenu
  if($snapshot.state -ne 'owned'){return $false}
  $menu=@{MUIVerb='发送到远程服务器';ExplorerCommandHandler=$script:classicClassID;MultiSelectModel='Player';Icon=('"{0}\RemoteSendShell.dll",-101' -f $Directory);NeverDefault='';CommandStateSync=''}
- $receive=@{MUIVerb='从远程服务器获取文件';ExplorerCommandHandler='{322E4C39-BC57-4384-976E-564AC983D5B1}';Icon=('"{0}\RemoteSendShell.dll",-101' -f $Directory);NeverDefault='';CommandStateSync=''}
+ $receive=@{MUIVerb='从远程服务器获取文件';ExplorerCommandHandler='{322E4C39-BC57-4384-976E-564AC983D5B1}';Icon=('"{0}\RemoteSendShell.dll",-102' -f $Directory);NeverDefault='';CommandStateSync=''}
  return (Test-ClassicValues $snapshot.receive $receive) -and (Test-ClassicValues $snapshot.receiveServer @{''=(Join-Path $Directory 'RemoteSendShell.dll');ThreadingModel='Apartment'}) -and (Test-ClassicValues $snapshot.menu $menu) -and (Test-ClassicValues $snapshot.directory $menu) -and (Test-ClassicValues $snapshot.server @{''=(Join-Path $Directory 'RemoteSendShell.dll');ThreadingModel='Apartment'})
 }
 function Write-ClassicNode([string]$Path,$Values) {
@@ -62,7 +62,7 @@ function Set-ClassicMenu([string]$Directory) {
  Write-ClassicNode (Classic-DirectoryPath) @{MUIVerb='发送到远程服务器';ExplorerCommandHandler=$script:classicClassID;MultiSelectModel='Player';Icon=('"{0}\RemoteSendShell.dll",-101' -f $Directory);NeverDefault='';CommandStateSync=''}
  Write-ClassicNode (Classic-ReceiveClassPath) @{RemoteSendOwner=$script:classicMenuOwner}
  Write-ClassicNode ((Classic-ReceiveClassPath)+'\InprocServer32') @{''=(Join-Path $Directory 'RemoteSendShell.dll');ThreadingModel='Apartment'}
- Write-ClassicNode (Classic-ReceivePath) @{RemoteSendOwner=$script:classicMenuOwner;MUIVerb='从远程服务器获取文件';ExplorerCommandHandler='{322E4C39-BC57-4384-976E-564AC983D5B1}';Icon=('"{0}\RemoteSendShell.dll",-101' -f $Directory);NeverDefault='';CommandStateSync=''}
+ Write-ClassicNode (Classic-ReceivePath) @{RemoteSendOwner=$script:classicMenuOwner;MUIVerb='从远程服务器获取文件';ExplorerCommandHandler='{322E4C39-BC57-4384-976E-564AC983D5B1}';Icon=('"{0}\RemoteSendShell.dll",-102' -f $Directory);NeverDefault='';CommandStateSync=''}
  if(-not (Test-ClassicMenu $Directory)){throw '经典菜单写入后校验失败。'}
 }
 function Remove-ClassicMenu {

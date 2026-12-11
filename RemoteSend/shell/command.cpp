@@ -8,6 +8,7 @@
 #include <shlwapi.h>
 #include <shobjidl.h>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <windows.h>
 #include <wrl.h>
@@ -63,6 +64,43 @@ std::wstring ModulePath() {
                                static_cast<DWORD>(buffer.size()));
   Check(n > 0 && n < buffer.size(), L"无法取得右键扩展安装位置");
   return {buffer.data(), n};
+}
+bool PreferClassicReceive() {
+  // Rule: 只识别已知的强制经典菜单设置；不写系统设置，也不隐藏缺少经典入口时的获取命令。
+  wchar_t overrideValue[2]{};
+  DWORD size = sizeof(overrideValue);
+  if (RegGetValueW(HKEY_CURRENT_USER,
+                   L"Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\\InprocServer32",
+                   nullptr, RRF_RT_REG_SZ, nullptr, overrideValue, &size) != ERROR_SUCCESS ||
+      size != sizeof(wchar_t) || overrideValue[0] != L'\0')
+    return false;
+
+  constexpr auto verb = L"Software\\Classes\\Directory\\Background\\shell\\RemoteSendReceiveFile";
+  wchar_t owner[40]{};
+  size = sizeof(owner);
+  if (RegGetValueW(HKEY_CURRENT_USER, verb, L"RemoteSendOwner", RRF_RT_REG_SZ,
+                   nullptr, owner, &size) != ERROR_SUCCESS ||
+      std::wstring_view(owner) != L"RemoteSend.PortableIntegration.v1")
+    return false;
+  wchar_t handler[39]{};
+  size = sizeof(handler);
+  CLSID id{};
+  if (RegGetValueW(HKEY_CURRENT_USER, verb, L"ExplorerCommandHandler", RRF_RT_REG_SZ,
+                   nullptr, handler, &size) != ERROR_SUCCESS ||
+      FAILED(CLSIDFromString(handler, &id)) || id != ClassicReceiveCommandID)
+    return false;
+
+  try {
+    const auto module = ModulePath();
+    std::vector<wchar_t> registered(module.size() + 1);
+    size = static_cast<DWORD>(registered.size() * sizeof(wchar_t));
+    return RegGetValueW(HKEY_CURRENT_USER,
+                        L"Software\\Classes\\CLSID\\{322E4C39-BC57-4384-976E-564AC983D5B1}\\InprocServer32",
+                        nullptr, RRF_RT_REG_SZ, nullptr, registered.data(), &size) == ERROR_SUCCESS &&
+           CompareStringOrdinal(registered.data(), -1, module.c_str(), -1, TRUE) == CSTR_EQUAL;
+  } catch (const Failure &) {
+    return false;
+  }
 }
 std::wstring UserSID() {
   HANDLE raw{};
@@ -248,7 +286,7 @@ public:
   IFACEMETHODIMP GetIcon(IShellItemArray *, LPWSTR *output) override {
     try {
       // Rule: 菜单单独使用透明多尺寸图标，避免应用底板压缩小图标的可见面积。
-      return SHStrDupW((ModulePath() + L",-101").c_str(), output);
+      return SHStrDupW((ModulePath() + (receiving() ? L",-102" : L",-101")).c_str(), output);
     } catch (...) {
       return E_FAIL;
     }
@@ -267,7 +305,11 @@ public:
     if (!output)
       return E_POINTER;
     DWORD count{};
-    if (receiving()) { *output = folder().empty() ? ECS_HIDDEN : ECS_ENABLED; return S_OK; }
+    if (receiving()) {
+      const bool duplicate = classID == ReceiveCommandID && PreferClassicReceive();
+      *output = duplicate || folder().empty() ? ECS_HIDDEN : ECS_ENABLED;
+      return S_OK;
+    }
     *output = items && SUCCEEDED(items->GetCount(&count)) && count ? ECS_ENABLED
                                                                    : ECS_HIDDEN;
     return S_OK;

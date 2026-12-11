@@ -36,6 +36,42 @@ std::wstring Attribute(IXmlReader *reader, const wchar_t *name) {
   Check(reader->MoveToElement());
   return result;
 }
+// Rule: 仅重定向测试进程的 HKCU，不读写测试机实际的菜单注册。
+class MenuRegistry {
+  HKEY key{};
+  std::wstring path;
+public:
+  MenuRegistry() {
+    GUID id{};
+    Check(CoCreateGuid(&id));
+    wchar_t name[39]{};
+    StringFromGUID2(id, name, 39);
+    path = std::wstring(L"Software\\RemoteSend\\ShellTests\\") + name;
+    Check(HRESULT_FROM_WIN32(RegCreateKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, nullptr,
+          REG_OPTION_VOLATILE, KEY_ALL_ACCESS, nullptr, &key, nullptr)));
+    auto result = RegOverridePredefKey(HKEY_CURRENT_USER, key);
+    if (result != ERROR_SUCCESS) {
+      RegCloseKey(key);
+      RegDeleteTreeW(HKEY_CURRENT_USER, path.c_str());
+      Check(HRESULT_FROM_WIN32(result));
+    }
+  }
+  ~MenuRegistry() {
+    RegOverridePredefKey(HKEY_CURRENT_USER, nullptr);
+    RegCloseKey(key);
+    RegDeleteTreeW(HKEY_CURRENT_USER, path.c_str());
+  }
+  void Set(const wchar_t *subkey, const wchar_t *name, const std::wstring &value) {
+    HKEY entry{};
+    Check(HRESULT_FROM_WIN32(RegCreateKeyExW(key, subkey, 0, nullptr,
+          REG_OPTION_VOLATILE, KEY_SET_VALUE, nullptr, &entry, nullptr)));
+    const auto result = RegSetValueExW(entry, name, 0, REG_SZ,
+          reinterpret_cast<const BYTE *>(value.c_str()),
+          static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
+    RegCloseKey(entry);
+    Check(HRESULT_FROM_WIN32(result));
+  }
+};
 class FolderSite final : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IServiceProvider> {
   ComPtr<IFolderView> folders;
 public:
@@ -167,8 +203,28 @@ int wmain(int argc, wchar_t **argv) {
       ComPtr<IFolderView> folderView;Check(view.As(&folderView));
       auto folderSite=Microsoft::WRL::Make<FolderSite>(folderView.Get());
       Check(site->SetSite(folderSite.Get()));
-      Check(command->GetState(nullptr,FALSE,&state));
-      if(state!=ECS_ENABLED)throw std::runtime_error("folder background receive command disabled");
+      {
+        MenuRegistry registry;
+        const auto *verb = L"Software\\Classes\\Directory\\Background\\shell\\RemoteSendReceiveFile";
+        const auto *inproc = L"Software\\Classes\\CLSID\\{322E4C39-BC57-4384-976E-564AC983D5B1}\\InprocServer32";
+        const auto *overrideKey = L"Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\\InprocServer32";
+        const bool packaged = std::wstring(id) == L"{F1560FB4-5BF1-43BF-9E5B-76A94AC3805E}";
+        const auto expectState = [&](EXPCMDSTATE expected, const char *message) {
+          Check(command->GetState(nullptr, FALSE, &state));
+          if (state != expected) throw std::runtime_error(message);
+        };
+        registry.Set(verb, L"RemoteSendOwner", L"RemoteSend.PortableIntegration.v1");
+        registry.Set(verb, L"ExplorerCommandHandler", L"{322E4C39-BC57-4384-976E-564AC983D5B1}");
+        registry.Set(inproc, nullptr, std::filesystem::absolute(argv[1]).make_preferred().wstring());
+        expectState(ECS_ENABLED, "default menu should keep the receive command");
+        registry.Set(overrideKey, nullptr, L"nonempty");
+        expectState(ECS_ENABLED, "unrecognized override should keep the receive command");
+        registry.Set(inproc, nullptr, L"missing.dll");
+        registry.Set(overrideKey, nullptr, L"");
+        expectState(ECS_ENABLED, "invalid classic registration should not hide the receive command");
+        registry.Set(inproc, nullptr, std::filesystem::absolute(argv[1]).make_preferred().wstring());
+        expectState(packaged ? ECS_HIDDEN : ECS_ENABLED, "forced classic menu must show only the classic receive command");
+      }
       Check(site->SetSite(nullptr));
       PWSTR title{};Check(command->GetTitle(nullptr,&title));
       bool correct=title && std::wstring(title)==L"从远程服务器获取文件";CoTaskMemFree(title);
