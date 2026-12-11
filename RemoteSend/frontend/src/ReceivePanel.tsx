@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import * as api from "./api";
-import { terminal } from "./operations";
+import { terminal, type SnapshotView } from "./operations";
 
 interface Props {
   boot: api.Bootstrap;
   settings: api.Settings;
-  snapshot: api.Snapshot | null;
+  snapshot: SnapshotView | null;
   working: boolean;
   error: api.Fault | null;
   run: (action: () => Promise<unknown>) => Promise<unknown>;
@@ -23,10 +23,10 @@ function bytes(value: string) {
   return `${Number(size * 10n / 1073741824n) / 10} GB`;
 }
 
-function statusText(snapshot: api.Snapshot | null, working: boolean) {
+function statusText(snapshot: SnapshotView | null, working: boolean) {
   if (!snapshot) return working ? "正在连接" : "未连接";
   if (snapshot.state === "failed") return snapshot.files.length ? "获取失败" : "连接失败";
-  if (snapshot.state === "completed") return snapshot.files[0]?.state === "skipped" ? "已跳过" : "获取完成";
+  if (snapshot.state === "completed") return snapshot.files.at(0)?.state === "skipped" ? "已跳过" : "获取完成";
   const labels: Record<string, string> = {
     browsing: "已连接", downloading: "正在获取", connecting: "正在连接",
     awaiting_input: "等待确认", cancelled: "已取消", cancelling: "正在取消",
@@ -61,7 +61,7 @@ export function ReceivePanel({ boot, settings, snapshot, working, error, run, ru
   const active = !!snapshot && !terminal(snapshot);
   const currentServer = settings.servers.find(server => server.id === (active ? snapshot.serverId : serverId));
   const selectedEntry = page?.entries.find(entry => entry.path === selected);
-  const file = snapshot?.files[0];
+  const file = snapshot?.files.at(0);
   const transferring = snapshot?.state === "downloading";
   const ended = !!snapshot && terminal(snapshot);
   const listedEntries = page?.entries ?? [];

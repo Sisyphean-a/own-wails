@@ -41,7 +41,10 @@ test("事件先于调用回包时保留新版本，关闭浏览后仍能重试�
   assert.equal(operations.snapshot.state, "browsing");
   assert.equal(operations.busy, true);
   await operations.dismissBrowser();
-  assert.equal(operations.snapshot, upload);
+  assert.equal(operations.snapshot.operationId, upload.operationId);
+  assert.equal(operations.snapshot.revision, upload.revision);
+  assert.deepEqual(operations.snapshot.files.slice(0, 1), upload.files);
+  assert.deepEqual(operations.snapshot.cleanup, upload.cleanup);
   assert.equal(operations.busy, false);
 });
 
@@ -150,6 +153,9 @@ test("只有管理入口在关闭浏览时保留浏览错误，发送入口保�
     await Promise.resolve();
     operations.accept(failedBrowser);
     await operations.dismissBrowser();
-    assert.equal(operations.snapshot, preserveError ? failedBrowser : upload);
+    const expected = preserveError ? failedBrowser : upload;
+    assert.equal(operations.snapshot.operationId, expected.operationId);
+    assert.equal(operations.snapshot.state, expected.state);
+    assert.deepEqual(operations.snapshot.error, expected.error);
   }
 });

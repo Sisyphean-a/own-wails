@@ -13,14 +13,14 @@ import { PrivateKeyField } from "./PrivateKeyField";
 import { IntegrationPanel } from "./IntegrationPanel";
 import { ReceivePanel } from "./ReceivePanel";
 import { DirectoryPicker } from "./DirectoryPicker";
-import { terminal } from "./operations";
+import { terminal, type SnapshotView } from "./operations";
+import { FileRows } from "./fileRows";
 import { useOperations } from "./useOperations";
 import type {
   Bootstrap,
   Settings,
   Server,
   FileItem,
-  Snapshot,
   Fault,
   SecretChange,
 } from "./api";
@@ -50,7 +50,7 @@ function bytes(value: string | null) {
   if (n < 1073741824n) return Number((n * 10n) / 1048576n) / 10 + " MB";
   return Number((n * 10n) / 1073741824n) / 10 + " GB";
 }
-function stateText(s: Snapshot | null) {
+function stateText(s: SnapshotView | null) {
   if (!s) return "待发送";
   if (s.kind === "test" && s.state === "completed")
     return "SSH 与 SFTP 连接成功";
@@ -81,7 +81,7 @@ function ErrorBox({ error }: { error: Fault | null }) {
     </div>
   ) : null;
 }
-function TransferProgressBar({ snapshot }: { snapshot: Snapshot }) {
+function TransferProgressBar({ snapshot }: { snapshot: SnapshotView }) {
   const p = snapshot.progress;
   const total = BigInt(p.totalBytes || "0"),
     sent = BigInt(p.sentBytes || "0");
@@ -120,8 +120,8 @@ function FileList({
   files,
   onOpen,
 }: {
-  files: FileItem[];
-  onOpen: (f: FileItem) => void;
+  files: FileRows;
+  onOpen: (selection: { index: number; file: FileItem }) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState(0);
@@ -150,11 +150,11 @@ function FileList({
         onScroll={(e) => setTop(e.currentTarget.scrollTop)}
       >
         {virtual && <div style={{ height: start * 40 }} />}
-        {files.slice(start, end).map((f) => (
+        {files.slice(start, end).map((f, offset) => (
           <button
             key={f.id}
             className="file-row"
-            onClick={() => onOpen(f)}
+            onClick={() => onOpen({ index: start + offset, file: f })}
             title={
               f.localPath + "\n" + (f.error?.message ?? "查看文件位置与结果")
             }
@@ -230,7 +230,8 @@ export default function App() {
   const [secrets, setSecrets] = useState<Record<string, SecretChange>>({});
   const [switchTo, setSwitchTo] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
-  const [detail, setDetail] = useState<FileItem | null>(null);
+  const [fileSelection, setFileSelection] = useState<{ index: number; file: FileItem } | null>(null);
+  const detail = fileSelection?.file;
   const [cleanupDialog, setCleanupDialog] = useState(false);
   const [cleanupCopyError, setCleanupCopyError] = useState<Fault | null>(null);
   const [trustDialog, setTrustDialog] = useState(false);
@@ -263,14 +264,12 @@ export default function App() {
   const {
     run: runOperation, setDismissedChallenge, setSecretInput, setCloseDialog,
   } = operations;
-  const files = useMemo(() =>
-    operationSnapshot?.kind === "upload"
-      ? operationSnapshot.files
-      : (boot?.files ?? []).map((f) =>
-          followDirectoryLinks && f.error?.code === "LOCAL_LINK_DISABLED"
-            ? { ...f, state: "pending", error: null }
-            : f,
-        ), [operationSnapshot, boot, followDirectoryLinks]);
+  const selectedFiles = useMemo(() => FileRows.from((boot?.files ?? []).map((f) =>
+    followDirectoryLinks && f.error?.code === "LOCAL_LINK_DISABLED"
+      ? { ...f, state: "pending", error: null }
+      : f,
+  )), [boot, followDirectoryLinks]);
+  const files = operationSnapshot?.kind === "upload" ? operationSnapshot.files : selectedFiles;
   const current = settings.servers.find((s) => s.id === selected);
   const target = settings.servers.find((s) => s.id === serverId);
   const refs = useRef({ busy, dirty, serverId, directory });
@@ -310,9 +309,13 @@ export default function App() {
     input?.focus();
   }, [error, selected, working]);
   useEffect(() => {
-    setDetail((old) =>
-      old ? (files.find((f) => f.id === old.id) ?? old) : null,
-    );
+    setFileSelection((old) => {
+      if (!old) return null;
+      const row = files.at(old.index);
+      if (row?.id === old.file.id) return row === old.file ? old : { ...old, file: row };
+      const index = files.findIndex((f) => f.id === old.file.id);
+      return index === -1 ? old : { index, file: files.at(index)! };
+    });
   }, [files]);
   async function run(action: () => Promise<unknown>) {
     setWorking(true);
@@ -613,7 +616,7 @@ export default function App() {
             operationSnapshot.progress && (
               <TransferProgressBar snapshot={operationSnapshot} />
             )}
-          <FileList files={files} onOpen={setDetail} />
+          <FileList files={files} onOpen={setFileSelection} />
           <footer className="footer">
             <div className="summary">
               <span className={busy ? "spinner" : ""} />
@@ -650,9 +653,9 @@ export default function App() {
                 </button>
               ) : snapshot && terminal(snapshot) ? (
                 <>
-                  {files.some(
+                  {files.findIndex(
                     (f) => f.state === "failed" || f.state === "not_sent",
-                  ) && (
+                  ) !== -1 && (
                     <button
                       disabled={working}
                       title={`仅重试上次目标：${operationSnapshot?.serverName} · ${operationSnapshot?.remoteDirectory}`}
@@ -1230,7 +1233,7 @@ export default function App() {
         </Modal>
       )}
       {detail && (
-        <Modal title={detail.name} onDismiss={() => setDetail(null)}>
+        <Modal title={detail.name} onDismiss={() => setFileSelection(null)}>
           <dl className="details">
             <dt>本地位置</dt>
             <dd className="mono">{detail.localPath}</dd>
@@ -1261,7 +1264,7 @@ export default function App() {
                 复制待清理位置
               </button>
             )}
-            <button autoFocus onClick={() => setDetail(null)}>
+            <button autoFocus onClick={() => setFileSelection(null)}>
               关闭详情
             </button>
           </div>

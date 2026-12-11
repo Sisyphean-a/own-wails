@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "./api";
-import type { Directory, DirectoryPage, Fault, Snapshot } from "./api";
+import type { Directory, DirectoryPage, Fault } from "./api";
 import { Modal } from "./Modal";
 
-import type { BrowserRequest } from "./operations";
+import type { BrowserRequest, SnapshotView } from "./operations";
 
 export function DirectoryPicker({
   request,
@@ -14,7 +14,7 @@ export function DirectoryPicker({
 }: {
   request: BrowserRequest;
   mode?: "single" | "multiple";
-  snapshot: Snapshot | null;
+  snapshot: SnapshotView | null;
   onClose: (directories?: Directory[]) => Promise<void>;
   onResumeChallenge: () => void;
 }) {

@@ -1,4 +1,5 @@
 import type { Fault, Server, Snapshot } from "./api";
+import { FileRows } from "./fileRows.ts";
 
 type Backend = Pick<
   typeof import("./api"),
@@ -19,16 +20,18 @@ interface BrowserSession {
   preserveError: boolean;
 }
 
+export type SnapshotView = Omit<Snapshot, "files"> & { files: FileRows };
+
 interface OperationState {
-  operationSnapshot: Snapshot | null;
-  browserSnapshot: Snapshot | null;
+  operationSnapshot: SnapshotView | null;
+  browserSnapshot: SnapshotView | null;
   browserRequest: BrowserRequest | null;
   dismissedChallenge: string;
   secretInput: string;
   closeDialog: boolean;
 }
 
-export const terminal = (s?: Snapshot | null) =>
+export const terminal = (s?: Pick<Snapshot, "state"> | null) =>
   !!s && ["completed", "failed", "cancelled"].includes(s.state);
 
 function activeSnapshot(state: OperationState) {
@@ -81,23 +84,20 @@ export class OperationSession {
     if (this.retired.has(incoming.operationId)) return;
     if (old?.operationId === incoming.operationId && old.revision >= incoming.revision)
       return;
+    let view: SnapshotView;
     if (incoming.filesDelta) {
-      if (old?.operationId !== incoming.operationId || old.revision !== incoming.baseRevision) {
+      const files = old?.operationId === incoming.operationId && old.revision === incoming.baseRevision
+        ? old.files.withUpdates(incoming.fileUpdates ?? []) : null;
+      if (!files) {
         this.recoverSnapshot(incoming);
         return;
       }
-      const files = [...old.files];
-      for (const update of incoming.fileUpdates ?? []) {
-        if (update.index < 0 || update.index >= files.length) {
-          this.recoverSnapshot(incoming);
-          return;
-        }
-        files[update.index] = update.file;
-      }
-      incoming = { ...incoming, files, filesDelta: false, fileUpdates: [] };
+      view = { ...incoming, files, filesDelta: false, fileUpdates: [] };
+    } else {
+      view = { ...incoming, files: FileRows.from(incoming.files ?? []) };
     }
     if (old && old.operationId !== incoming.operationId) this.retired.add(old.operationId);
-    this.update({ [key]: incoming });
+    this.update({ [key]: view });
   };
 
   private recoverSnapshot(incoming: Snapshot) {
@@ -115,7 +115,7 @@ export class OperationSession {
     }).catch((error) => {
       const current = this.state[key];
       if (current?.operationId === id || !current)
-        this.update({ [key]: { ...(current ?? incoming), files: current?.files ?? [], error: this.backend.fault(error) } });
+        this.update({ [key]: { ...(current ?? incoming), files: current?.files ?? FileRows.from([]), error: this.backend.fault(error) } });
     }).finally(() => {
       this.recovery.delete(id);
       const wanted = this.recoveryWanted.get(id);

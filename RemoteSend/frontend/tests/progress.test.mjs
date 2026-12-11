@@ -20,13 +20,39 @@ test("文件差量只替换指定文件且不修改上个快照，旧回包不�
   const operations = session();
   const first = full();
   operations.accept(first);
+  const previous = operations.snapshot;
   operations.accept(delta(3, 1));
-  assert.equal(operations.snapshot.files[0].state, "success");
+  assert.equal(operations.snapshot.files.at(0).state, "success");
+  assert.equal(previous.files.at(0).state, "pending");
   assert.equal(first.files[0].state, "pending");
-  assert.equal(operations.snapshot.files[1], first.files[1]);
+  assert.equal(operations.snapshot.files.at(1), first.files[1]);
   operations.accept(full(2));
   assert.equal(operations.snapshot.revision, 3);
-  assert.equal(operations.snapshot.files[0].state, "success");
+  assert.equal(operations.snapshot.files.at(0).state, "success");
+});
+
+test("大清单接收多项差量后保持窗口顺序，终态可以替换整表", () => {
+  const operations = session();
+  const files = Array.from({ length: 1200 }, (_, i) => ({ id: `file-${i}`, state: "pending" }));
+  operations.accept({ ...full(), files });
+  const previous = operations.snapshot;
+  const fileUpdates = [0, 254, 257, 1100].map(index => ({
+    index, file: { ...files[index], state: "success" },
+  }));
+  operations.accept({ ...delta(2, 1), fileUpdates });
+  const next = operations.snapshot.files;
+  assert.deepEqual(next.slice(253, 259), [files[253], fileUpdates[1].file,
+    files[255], files[256], fileUpdates[2].file, files[258]]);
+  assert.equal(next.at(0), fileUpdates[0].file);
+  assert.equal(next.at(1100), fileUpdates[3].file);
+  assert.equal(previous.files.at(1100), files[1100]);
+  assert.equal(previous.files.at(254), files[254]);
+  operations.accept({ ...delta(3, 2), fileUpdates: [{ index: 254, file: files[254] }] });
+  assert.equal(operations.snapshot.files.at(254), files[254]);
+  assert.equal(next.at(254), fileUpdates[1].file);
+  operations.accept({ ...full(4), state: "completed", files: [fileUpdates[3].file, files[0]] });
+  assert.deepEqual(operations.snapshot.files.slice(0, 20), [fileUpdates[3].file, files[0]]);
+  assert.equal(operations.snapshot.files.length, 2);
 });
 
 test("丢失差量时只发一次完整快照查询，查询期间的新事件仍能恢复", async () => {
@@ -40,7 +66,7 @@ test("丢失差量时只发一次完整快照查询，查询期间的新事件�
   resolve(full(5));
   await flush();
   assert.equal(operations.snapshot.revision, 6);
-  assert.equal(operations.snapshot.files[1].state, "success");
+  assert.equal(operations.snapshot.files.at(1).state, "success");
 });
 
 test("恢复失败明确展示错误，后续最终快照清除错误且保留完整结果", async () => {

@@ -195,7 +195,7 @@ export async function trust(
     ),
   );
 }
-export async function answer(s: Snapshot, decision: string, secret = "") {
+export async function answer(s: Pick<Snapshot, "operationId" | "challenge">, decision: string, secret = "") {
   return unwrap<void>(
     go.ResolveChallenge(
       new models.Answer({
