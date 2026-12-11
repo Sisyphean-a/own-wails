@@ -8,11 +8,14 @@ export function IntegrationPanel({ disabled }: { disabled: boolean }) {
   const [error, setError] = useState<api.Fault | null>(null);
   const [loading, setLoading] = useState(false);
   const [processing, setProcessing] = useState(false);
-  const [action, setAction] = useState<"Install" | "Remove" | null>(null);
+  const [action, setAction] = useState<"Install" | "Remove" | "Cleanup" | null>(null);
+  const [cleanupNotice, setCleanupNotice] = useState("");
+  const pendingAction = useRef<typeof action>(null);
   const alive = useRef(false);
   const refresh = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setCleanupNotice("");
     try {
       const next = await api.integrationStatus();
       if (alive.current) {
@@ -33,6 +36,12 @@ export function IntegrationPanel({ disabled }: { disabled: boolean }) {
         if (alive.current) {
           setProcessing(false);
           setStatus(next);
+          if (pendingAction.current === "Cleanup" && next.state !== "error") {
+            setCleanupNotice(next.oldVersionCount === 0 && !next.cleanupIssues?.length
+              ? "旧版本已清理，仅保留当前版本"
+              : "清理尚未全部完成，请查看残留原因");
+          }
+          pendingAction.current = null;
           if (next.state === "error")
             setError({ code: "INTEGRATION_FAILED", message: next.message });
         }
@@ -48,11 +57,14 @@ export function IntegrationPanel({ disabled }: { disabled: boolean }) {
     if (!action) return;
     setError(null);
     setProcessing(true);
+    setCleanupNotice("");
+    pendingAction.current = action;
     try {
       await api.changeIntegration(action);
       setAction(null);
     } catch (e) {
       setProcessing(false);
+      pendingAction.current = null;
       setError(api.fault(e));
     }
   }
@@ -84,11 +96,16 @@ export function IntegrationPanel({ disabled }: { disabled: boolean }) {
           {status?.installedVersion && (
             <small className="mono">已注册 {status.installedVersion}</small>
           )}
+          {!!status?.oldVersionCount && <small>发现 {status.oldVersionCount} 个历史版本目录 · 可回收 {(Number(status.cleanupBytes || "0") / 1048576).toFixed(1)} MB</small>}
+          {cleanupNotice && <span role="status">{cleanupNotice}</span>}
         </div>
         <div className="actions">
           <button disabled={locked} onClick={() => void refresh()}>
             刷新状态
           </button>
+          {!!status?.oldVersionCount && <button disabled={locked || !status.canCleanup}
+            title={status.canCleanup ? "核验并清理旧版本，保留当前版本和配置" : "暂不可清理，请查看检测结果"}
+            onClick={() => setAction("Cleanup")}>清理旧版本</button>}
           {status?.canRemove && (
             <button disabled={locked} onClick={() => setAction("Remove")}>
               移除菜单
@@ -106,9 +123,15 @@ export function IntegrationPanel({ disabled }: { disabled: boolean }) {
           )}
         </div>
       </section>
+      {!!status?.cleanupIssues?.length && <details className="version-cleanup-issues">
+        <summary>版本清理有 {status.cleanupIssues.length} 项需要处理</summary>
+        {status.cleanupIssues.map((issue, index) => <div key={issue.path + index}>
+          <span>{issue.message}</span><small className="mono">{issue.path}</small>
+        </div>)}
+      </details>}
       {action && (
         <Modal
-          title={action === "Install" ? button : "移除本机右键菜单？"}
+          title={action === "Install" ? button : action === "Cleanup" ? "清理历史版本？" : "移除本机右键菜单？"}
           onDismiss={() => {
             if (!processing) setAction(null);
           }}
@@ -117,7 +140,7 @@ export function IntegrationPanel({ disabled }: { disabled: boolean }) {
             <>
               <p>
                 将程序安装到当前用户的应用目录，同时添加 Windows 11
-                新版和经典右键菜单中的“发送到远程服务器”。保留当前菜单样式。
+                新版和经典右键菜单中的“发送到远程服务器”。保留当前菜单样式。安装成功后自动核验并清理旧版本；被占用或归属不明的文件保留并提示。
               </p>
               <p>
                 首次安装需要管理员确认，将此公钥证书加入整台电脑的“受信任人”（TrustedPeople）。这会让本机所有用户信任由该证书签名的应用包；已有信任时不会再次提权。
@@ -131,6 +154,11 @@ export function IntegrationPanel({ disabled }: { disabled: boolean }) {
                 <dt>版本</dt>
                 <dd>{status?.version}</dd>
               </dl>
+            </>
+          ) : action === "Cleanup" ? (
+            <>
+              <p>重新核对部署记录、菜单引用、运行中的程序和文件签名后，清理不再使用的历史副本及对应的过期状态记录。</p>
+              <p>保留当前版本、菜单注册、服务器配置、密码及证书。被占用或包含未知文件的目录不会强删；关闭旧窗口并从开始菜单打开当前版本后，可再次清理。</p>
             </>
           ) : (
             <p>
@@ -151,7 +179,7 @@ export function IntegrationPanel({ disabled }: { disabled: boolean }) {
               取消操作
             </button>
             <button
-              className={action === "Remove" ? "danger" : "primary"}
+              className={action === "Install" ? "primary" : "danger"}
               disabled={processing}
               onClick={() => void execute()}
             >
@@ -159,7 +187,9 @@ export function IntegrationPanel({ disabled }: { disabled: boolean }) {
                 ? "正在处理"
                 : action === "Remove"
                   ? "移除菜单"
-                  : "同意并继续安装"}
+                  : action === "Cleanup"
+                    ? "确认清理旧版本"
+                    : "同意并继续安装"}
             </button>
           </div>
         </Modal>

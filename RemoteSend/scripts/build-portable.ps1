@@ -66,6 +66,7 @@ try {
  & (Join-Path $root 'internal/integration/signature_test.ps1') -PayloadDirectory $payload -SourceExecutable (Join-Path $root 'build/bin/RemoteSend.exe')
  & (Join-Path $root 'internal/integration/trust_test.ps1') -CertificatePath (Join-Path $payload 'publisher.cer')
  & (Join-Path $root 'internal/integration/classic_test.ps1')
+ & (Join-Path $root 'internal/integration/versions_test.ps1') -PayloadDirectory $payload -SourceExecutable (Join-Path $root 'build/bin/RemoteSend.exe')
  Write-Host "单文件发行版已构建：build/bin/RemoteSend.exe，包版本 $version"
  Write-Host '只需复制这个 EXE 到目标电脑；无需 Go/Node/C++/SDK。私钥未包含在产物中。'
  Write-Host '目标机首次安装需用户确认并通过 UAC 信任本机 TrustedPeople 公钥。构建机不会自动导入信任或注册菜单。'

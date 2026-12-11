@@ -888,7 +888,12 @@ dialog.directory-picker[open] {
 }
 .integration-bar .actions {
   flex: none;
+  flex-wrap: wrap;
 }
+.version-cleanup-issues { flex: none; max-height: 180px; overflow: auto; padding: 8px 16px; color: var(--warning); border-bottom: 1px solid var(--line); }
+.version-cleanup-issues summary { cursor: pointer; }
+.version-cleanup-issues > div { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; overflow-wrap: anywhere; }
+.version-cleanup-issues small { color: var(--secondary); user-select: text; }
 .configuration-transfer { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--line); }
 .configuration-transfer > div:first-child { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .configuration-transfer small { color: var(--secondary); overflow-wrap: anywhere; }
@@ -899,6 +904,8 @@ dialog.directory-picker[open] {
 .configuration-preview span { overflow-wrap: anywhere; }
 .configuration-preview small { color: var(--secondary); }
 @media (max-width: 720px) {
+  .integration-bar { align-items: stretch; flex-direction: column; gap: 8px; }
+  .integration-bar .actions { justify-content: flex-end; }
   .configuration-transfer { align-items: stretch; flex-direction: column; gap: 8px; }
   .configuration-transfer .actions { justify-content: flex-end; }
 }

@@ -11,6 +11,7 @@
 - 菜单集成属于管理窗口：启动只检测，显式确认后才信任内嵌公钥并安装、更新或移除。Portable 构建将已签名 DLL/MSIX 和公钥内嵌进 EXE；目标机不需要工具链或签名私钥。私钥只留构建机，不得为实现单文件分发而打包私钥或在目标机重新签名。
 - 部署文件验证使用内嵌公钥的定点信任：由系统 SIP 校验文件内容签名，独立核对指纹、代码签名用途和有效期；构建和安装共用 [`signature.ps1`](../../../RemoteSend/internal/integration/signature.ps1)。自签名身份包注册要求 LocalMachine/TrustedPeople 公钥信任，CurrentUser/TrustedPeople 不满足 AppX 部署服务的信任要求；不能把应用内签名验证通过当作 Windows 部署通过，也不能导入系统根证书或忽略签名错误。
 - 内置部署拥有 RemoteSendPortable 目录和独立记录，不接管旧脚本/NSIS 等外部安装。检测和构建不导入任何信任；安装界面必须说明整机 TrustedPeople 影响并经用户确认和 UAC 才能导入公钥。提权只导入该公钥，部署和注册保持原登录用户；取消或失败不能继续。移除菜单保留公钥信任，不擅自影响其他用户。检测成功不等于实际菜单验收，注册/恢复失败不能隐瞒。
+- 单安装版本约束不限制发送/获取窗口数量：管理窗口启动和刷新只读检测历史版本；显式 Cleanup 或成功提交 Install 后，核对部署记录、身份包、经典菜单引用与运行程序路径，再验签并清理已知旧文件及失效记录。清理与部署共用互斥锁，固定普通目录读取句柄，不跟随链接、不递归删除未知内容；当前版本损坏、归属不明或文件占用时保留并向界面报告，不能声称已只剩一个版本。注册失败发生在清理前并恢复旧版本；清理失败不回滚成功安装，不改配置、凭据或信任。代表入口：[`runtime.ps1`](../../../RemoteSend/internal/integration/runtime.ps1)、[`versions.ps1`](../../../RemoteSend/internal/integration/versions.ps1)。
 - 空白处获取入口在新版 manifest 使用 Directory\Background 与独立打包 CLSID，经典菜单使用独立 InprocServer32 CLSID；通过 IObjectWithSite 的文件夹视图取得当前文件系统目录，仍写入一次性私有清单，以 --receive --request 启动；不把任意目录拼成可直接执行的命令。获取入口随发送入口一起检测、回滚与移除。
 - 原生层只枚举选中项或当前文件夹、写当前用户私有清单、启动 EXE。不得在菜单构建方法中连网，也不得把 SSH 密钥或上传业务放进 Shell 代码。
 - 新包独立维护依赖与前端。Go 绑定由 Wails 生成；`frontend/wailsjs/` 不是手工接口真源。

@@ -1,5 +1,5 @@
 ﻿param(
- [Parameter(Mandatory=$true)][ValidateSet('Status','Install','Remove')][string]$Action,
+ [Parameter(Mandatory=$true)][ValidateSet('Status','Install','Remove','Cleanup')][string]$Action,
  [Parameter(Mandatory=$true)][string]$PayloadDirectory,
  [Parameter(Mandatory=$true)][string]$SourceExecutable,
  [Parameter(Mandatory=$true)][int]$OwnerProcessID
@@ -11,11 +11,13 @@ Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Security/Microsof
 $OutputEncoding = [Console]::OutputEncoding
 $deployRoot = Join-Path $env:LOCALAPPDATA 'Programs\RemoteSendPortable'
 $statePath = Join-Path $deployRoot 'deployment.json'
-$shortcutPath = Join-Path ([Environment]::GetFolderPath('Programs')) 'RemoteSend.lnk'
 $mutex = $null
 $locked = $false
 . (Join-Path $PSScriptRoot 'trust.ps1')
 . (Join-Path $PSScriptRoot 'classic.ps1')
+. (Join-Path $PSScriptRoot 'signature.ps1')
+. (Join-Path $PSScriptRoot 'versions.ps1')
+$shortcutPath = Get-IntegrationShortcutPath
 function Get-SHA256([string]$Path){$stream=[IO.File]::OpenRead($Path);$hash=[Security.Cryptography.SHA256]::Create();try{return ([BitConverter]::ToString($hash.ComputeHash($stream))).Replace('-','').ToLowerInvariant()}finally{$hash.Dispose();$stream.Dispose()}}
 function Assert-PlainPath([string]$Path) {
  $entry = [IO.Path]::GetFullPath($Path)
@@ -83,13 +85,55 @@ function Get-Status {
  }
  return $result
 }
+function Get-VersionProtection($Saved) {
+ $protected=New-Object Collections.Generic.List[string]
+ $protected.Add([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($SourceExecutable)))
+ $reason=''
+ if(-not $Saved){$reason='没有有效的当前版本记录，请先安装或修复菜单'}
+ else {
+  $packages=@(Own-Packages)
+  $classic=Read-ClassicMenu
+  if($packages.Count -eq 0 -and $classic.state -eq 'missing'){}
+  elseif($packages.Count -ne 1 -or $packages[0].PackageFamilyName -ne $Saved.packageFamilyName -or [string]$packages[0].Version -ne [string]$Saved.version -or -not (Test-ClassicMenu $Saved.directory)){$reason='菜单注册与当前版本记录不一致，请先修复菜单再清理'}
+ }
+ foreach($process in @(Get-Process -Name RemoteSend,RemoteSend-dev -ErrorAction SilentlyContinue)){
+  try {
+   if(-not $process.Path){throw '无法取得程序路径'}
+   $protected.Add([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($process.Path)))
+  } catch {$reason='无法核对运行中程序的位置，请关闭其他 RemoteSend 窗口后重试'}
+ }
+ return [pscustomobject]@{safe=($reason -eq '');reason=$reason;directories=$protected.ToArray()}
+}
+function Get-FullStatus {
+ param([object[]]$CleanupErrors=@())
+ $result=Get-Status
+ $saved=Read-State
+ $protection=Get-VersionProtection $saved
+ $current=if($saved){[string]$saved.directory}else{''}
+ try {$inventory=Get-DeploymentVersionInventory -Root $deployRoot -CurrentDirectory $current -ProtectedDirectories $protection.directories -CertificatePath (Join-Path $PayloadDirectory 'publisher.cer') -Thumbprint $bundle.certificateThumbprint}
+ catch {$inventory=[pscustomobject]@{total=0;obsolete=0;bytes=0;candidates=@();issues=@([pscustomobject]@{path=$deployRoot;message=$_.Exception.Message})}}
+ $issues=@($inventory.issues)+@($CleanupErrors)
+ if($inventory.obsolete -gt 0 -and -not $protection.safe){$issues+=@([pscustomobject]@{path=$deployRoot;message=$protection.reason})}
+ $result.versionCount=$inventory.total
+ $result.oldVersionCount=$inventory.obsolete
+ $result.cleanupBytes=[string]$inventory.bytes
+ $result.canCleanup=$protection.safe -and $inventory.candidates.Count -gt 0
+ $result.cleanupIssues=@($issues|Sort-Object -Property path,message -Unique)
+ return $result
+}
+function Invoke-VersionCleanup {
+ $saved=Read-State
+ $protection=Get-VersionProtection $saved
+ if(-not $protection.safe){throw $protection.reason}
+ return Remove-DeploymentOldVersions -Root $deployRoot -CurrentDirectory $saved.directory -ProtectedDirectories $protection.directories -CertificatePath (Join-Path $PayloadDirectory 'publisher.cer') -Thumbprint $bundle.certificateThumbprint
+}
 try {
  if ([Environment]::OSVersion.Version.Build -lt 22000) { throw '右键菜单集成需要 Windows 11。' }
  $bundle = Get-Content -LiteralPath (Join-Path $PayloadDirectory 'bundle.json') -Raw -Encoding UTF8 | ConvertFrom-Json
  $architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
  if ($architecture -ne $bundle.architecture) { throw "请使用与系统架构 $architecture 匹配的 RemoteSend。" }
  Assert-PlainPath $deployRoot
- if ($Action -eq 'Status') { Get-Status | ConvertTo-Json -Compress; exit 0 }
+ if ($Action -eq 'Status') { Get-FullStatus | ConvertTo-Json -Depth 6 -Compress; exit 0 }
  $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
  $mutex = New-Object Threading.Mutex($false,('Local\RemoteSend.PortableIntegration.' + $sid))
  try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
@@ -97,6 +141,11 @@ try {
  $before = Get-Status
  $previous = Read-State
  $previousClassic = Read-ClassicMenu
+ if ($Action -eq 'Cleanup') {
+  $cleanupErrors=@(Invoke-VersionCleanup)
+  Get-FullStatus -CleanupErrors $cleanupErrors | ConvertTo-Json -Depth 6 -Compress
+  exit 0
+ }
  if ($Action -eq 'Remove') {
   if (-not $before.canRemove) { throw '没有属于本程序的菜单注册可移除。' }
   try {
@@ -113,10 +162,10 @@ try {
    if ($link.TargetPath -eq (Join-Path $previous.directory 'RemoteSend.exe')) { Remove-Item -LiteralPath $shortcutPath -Force }
   }
   Notify-MenuChange
-  Get-Status | ConvertTo-Json -Compress
+  Get-FullStatus | ConvertTo-Json -Depth 6 -Compress
   exit 0
  }
- if (-not $before.canInstall) { if ($before.state -eq 'installed') { $before | ConvertTo-Json -Compress; exit 0 };throw $before.message }
+ if (-not $before.canInstall) { if ($before.state -eq 'installed') { Get-FullStatus | ConvertTo-Json -Depth 6 -Compress; exit 0 };throw $before.message }
  # Rule: 不终止用户任务；本次管理进程允许继续运行，部署到全新版本目录。
  $other = @(Get-Process -Name RemoteSend,RemoteSend-dev -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $OwnerProcessID })
  if ($other.Count) { throw '请先关闭其他发送窗口，再安装或更新菜单。' }
@@ -124,7 +173,6 @@ try {
  try {
   if ($public.HasPrivateKey -or $public.Subject -ne 'CN=RemoteSend' -or $public.Thumbprint -ne $bundle.certificateThumbprint -or $public.NotBefore -gt (Get-Date) -or $public.NotAfter -le (Get-Date)) { throw '内嵌发布证书无效、已过期或包含私钥。' }
  } finally { $public.Dispose() }
- . (Join-Path $PSScriptRoot 'signature.ps1')
  foreach ($file in @((Join-Path $PayloadDirectory 'RemoteSend.Identity.msix'),(Join-Path $PayloadDirectory 'RemoteSendShell.dll'),$SourceExecutable)) {
   Assert-DeploymentSignature -Path $file -CertificatePath (Join-Path $PayloadDirectory 'publisher.cer') -ExpectedThumbprint $bundle.certificateThumbprint
  }
@@ -164,7 +212,10 @@ try {
   throw $failure
  }
  Notify-MenuChange
- Get-Status | ConvertTo-Json -Compress
+ # Effect: 新版本提交成功后才清理；失败只报告残留，不回滚已生效的菜单。
+ try {$cleanupErrors=@(Invoke-VersionCleanup)}
+ catch {$cleanupErrors=@([pscustomobject]@{path=$deployRoot;message=('安装已完成，旧版本清理失败：'+$_.Exception.Message)})}
+ Get-FullStatus -CleanupErrors $cleanupErrors | ConvertTo-Json -Depth 6 -Compress
 } catch {
  [Console]::Error.WriteLine($_.Exception.Message)
  exit 1

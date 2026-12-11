@@ -2,6 +2,7 @@
 $script:classicClassID='{E55B32AD-9765-45EC-9831-55095C12CFB9}'
 $script:classicClassPath='Software\Classes\CLSID\'+$script:classicClassID
 $script:classicMenuOwner='RemoteSend.PortableIntegration.v1'
+function Get-IntegrationShortcutPath {return Join-Path ([Environment]::GetFolderPath('Programs')) 'RemoteSend.lnk'}
 function Read-ClassicNode([string]$Path) {
  $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($Path)
  if(-not $key){return [pscustomobject]@{exists=$false;values=@{};children=@()}}

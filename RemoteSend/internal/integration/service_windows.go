@@ -19,7 +19,7 @@ import (
 	core "github.com/xiakn/remotesend/internal/remotesend"
 )
 
-//go:embed payload runtime.ps1 signature.ps1 trust.ps1 classic.ps1
+//go:embed payload runtime.ps1 signature.ps1 trust.ps1 classic.ps1 versions.ps1
 var resources embed.FS
 
 type Bundle struct {
@@ -28,15 +28,25 @@ type Bundle struct {
 	CertificateThumbprint string            `json:"certificateThumbprint"`
 	Hashes                map[string]string `json:"hashes"`
 }
+type CleanupIssue struct {
+	Path    string `json:"path"`
+	Message string `json:"message"`
+}
+
 type Status struct {
-	State                 string `json:"state"`
-	Message               string `json:"message"`
-	Version               string `json:"version"`
-	InstalledVersion      string `json:"installedVersion"`
-	Directory             string `json:"directory"`
-	CertificateThumbprint string `json:"certificateThumbprint"`
-	CanInstall            bool   `json:"canInstall"`
-	CanRemove             bool   `json:"canRemove"`
+	State                 string         `json:"state"`
+	Message               string         `json:"message"`
+	Version               string         `json:"version"`
+	InstalledVersion      string         `json:"installedVersion"`
+	Directory             string         `json:"directory"`
+	CertificateThumbprint string         `json:"certificateThumbprint"`
+	CanInstall            bool           `json:"canInstall"`
+	CanRemove             bool           `json:"canRemove"`
+	VersionCount          int            `json:"versionCount"`
+	OldVersionCount       int            `json:"oldVersionCount"`
+	CleanupBytes          string         `json:"cleanupBytes"`
+	CanCleanup            bool           `json:"canCleanup"`
+	CleanupIssues         []CleanupIssue `json:"cleanupIssues"`
 }
 type Service struct {
 	root    string
@@ -95,7 +105,7 @@ func (s *Service) prepare() (string, Bundle, error) {
 		return "", bundle, fmt.Errorf("集成资源架构与程序不一致")
 	}
 	data, _ := resources.ReadFile("payload/bundle.json")
-	scripts := []string{"runtime.ps1", "signature.ps1", "trust.ps1", "classic.ps1"}
+	scripts := []string{"runtime.ps1", "signature.ps1", "trust.ps1", "classic.ps1", "versions.ps1"}
 	for _, name := range scripts {
 		script, _ := resources.ReadFile(name)
 		data = append(data, script...)
@@ -177,7 +187,7 @@ func (s *Service) Status() (Status, error) {
 	return status, err
 }
 func (s *Service) Start(action string) error {
-	if action != "Install" && action != "Remove" {
+	if action != "Install" && action != "Remove" && action != "Cleanup" {
 		return fmt.Errorf("不支持的集成操作")
 	}
 	s.mu.Lock()

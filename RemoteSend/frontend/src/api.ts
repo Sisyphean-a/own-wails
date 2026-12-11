@@ -248,11 +248,16 @@ export interface IntegrationStatus {
   certificateThumbprint: string;
   canInstall: boolean;
   canRemove: boolean;
+  versionCount: number;
+  oldVersionCount: number;
+  cleanupBytes: string;
+  canCleanup: boolean;
+  cleanupIssues: { path: string; message: string }[];
 }
 export async function integrationStatus() {
   return unwrap<IntegrationStatus>(go.GetIntegrationStatus());
 }
-export async function changeIntegration(action: "Install" | "Remove") {
+export async function changeIntegration(action: "Install" | "Remove" | "Cleanup") {
   return unwrap<void>(go.ChangeIntegration(action));
 }
 export async function discoverKeys() {

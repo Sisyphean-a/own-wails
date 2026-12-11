@@ -1,12 +1,17 @@
 package integration
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 )
 
 func bundleFixture(t *testing.T) fstest.MapFS {
@@ -53,10 +58,22 @@ func TestEmbeddedBundleRejectsMissingAndChangedArtifacts(t *testing.T) {
 func TestClosedIntegrationServiceCannotStartSystemMutation(t *testing.T) {
 	service := New(t.TempDir(), nil)
 	service.Wait()
-	if err := service.Start("Install"); err == nil {
-		t.Fatal("install started after shutdown")
+	for _, action := range []string{"Install", "Remove", "Cleanup"} {
+		if err := service.Start(action); err == nil {
+			t.Fatalf("shutdown accepted %s", action)
+		}
 	}
 	if service.Busy() {
 		t.Fatal("rejected install remained busy")
+	}
+}
+
+func TestVersionDetectionCleanupAndDeploymentRollback(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	program := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+	cmd := exec.CommandContext(ctx, program, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "versions_test.ps1")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("version lifecycle: %v\n%s", err, output)
 	}
 }
