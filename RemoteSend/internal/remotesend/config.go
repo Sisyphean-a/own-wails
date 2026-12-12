@@ -52,7 +52,13 @@ func Validate(settings Settings, checkKey bool) error {
 		return invalid("schemaVersion", "不支持此配置版本，原文件未修改")
 	}
 	seen := map[string]bool{}
+	identities := map[string]bool{}
 	for _, s := range settings.Servers {
+		id := identity(s)
+		if !ValidID(id) || identities[id] {
+			return invalid("syncId", "同步标识无效或重复")
+		}
+		identities[id] = true
 		field := "servers." + s.ID
 		if !ValidID(s.ID) || seen[s.ID] {
 			return invalid(field, "服务器 ID 无效或重复")
@@ -126,6 +132,10 @@ func (s *Store) Save(input SaveInput) (Settings, error) {
 		return Settings{}, err
 	}
 	defer unlock()
+	return s.saveLocked(input, false)
+}
+
+func (s *Store) saveLocked(input SaveInput, migration bool) (Settings, error) {
 	old, err := s.Read()
 	if err != nil {
 		return Settings{}, err
@@ -134,8 +144,12 @@ func (s *Store) Save(input SaveInput) (Settings, error) {
 	for _, server := range old.Servers {
 		previousServers[server.ID] = server
 	}
-	for _, server := range input.Settings.Servers {
+	for i, server := range input.Settings.Servers {
 		previous, found := previousServers[server.ID]
+		if migration {
+			continue
+		}
+		input.Settings.Servers[i].SyncID = previous.SyncID
 		// Rule: 导入的旧路径可能尚未迁移；只在新增或改变私钥路径时检查本机文件。
 		if server.AuthType == "privateKey" && (!found || previous.AuthType != server.AuthType || previous.PrivateKeyPath != server.PrivateKeyPath) {
 			if err := Validate(Settings{SchemaVersion: 1, Servers: []Server{server}}, true); err != nil {
@@ -244,7 +258,14 @@ func (s *Store) Save(input SaveInput) (Settings, error) {
 	if err = AtomicWrite(filepath.Join(s.Root, "config.json"), append(b, '\n')); err != nil {
 		return Settings{}, rollback(Failure("CONFIG_WRITE_FAILED", "配置文件保存失败，请检查应用数据目录"))
 	}
-	return s.Read()
+	if !migration {
+		return s.Read()
+	}
+	// 迁移提交后不再读取凭据库，避免把已提交误判为失败并清理刚写入的私钥。
+	for i := range input.Settings.Servers {
+		input.Settings.Servers[i].HasSavedSecret = input.Settings.Servers[i].RememberSecret
+	}
+	return input.Settings, nil
 }
 func (s *Store) Find(id string) (Server, error) {
 	settings, err := s.Read()

@@ -52,12 +52,14 @@ type Client struct {
 }
 
 type gistFile struct {
-	Content *string `json:"content,omitempty"`
+	Truncated bool    `json:"truncated,omitempty"`
+	Content   *string `json:"content,omitempty"`
 }
 
 type gistEntity struct {
-	ID    string               `json:"id"`
-	Files map[string]*gistFile `json:"files"`
+	Public *bool                `json:"public"`
+	ID     string               `json:"id"`
+	Files  map[string]*gistFile `json:"files"`
 }
 
 func NewClient(options ClientOptions) (*Client, error) {
@@ -144,6 +146,25 @@ func (c *Client) UpsertFile(ctx context.Context, req UpsertFileRequest) error {
 		},
 	}
 	return c.patchGist(ctx, req.GistID, payload)
+}
+
+// ReadSecretFile 区分尚未初始化和响应不完整，禁止向公开 Gist 同步。
+func (c *Client) ReadSecretFile(ctx context.Context, req FileRequest) (string, error) {
+	gist, err := c.getGist(ctx, req.GistID)
+	if err != nil {
+		return "", err
+	}
+	if gist.Public == nil || *gist.Public || gist.Files == nil || gist.ID != req.GistID {
+		return "", errors.New("请检查 Secret Gist ID 和可见性")
+	}
+	file, exists := gist.Files[req.FileName]
+	if !exists {
+		return "", ErrFileNotFound
+	}
+	if file == nil || file.Truncated || file.Content == nil || *file.Content == "" {
+		return "", errors.New("Gist 文件为空或响应不完整")
+	}
+	return *file.Content, nil
 }
 
 func (c *Client) GetFileContent(ctx context.Context, req FileRequest) (string, error) {

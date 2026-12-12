@@ -49,6 +49,7 @@ type Directory struct {
 	Path string `json:"path"`
 }
 type Server struct {
+	SyncID             string      `json:"syncId,omitempty"`
 	ID                 string      `json:"id"`
 	Name               string      `json:"name"`
 	Host               string      `json:"host"`

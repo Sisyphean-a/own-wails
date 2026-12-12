@@ -147,6 +147,7 @@ export namespace remotesend {
 	    }
 	}
 	export class Server {
+	    syncId?: string;
 	    id: string;
 	    name: string;
 	    host: string;
@@ -165,6 +166,7 @@ export namespace remotesend {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.syncId = source["syncId"];
 	        this.id = source["id"];
 	        this.name = source["name"];
 	        this.host = source["host"];

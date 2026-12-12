@@ -898,7 +898,13 @@ dialog.directory-picker[open] {
 .configuration-transfer > div:first-child { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .configuration-transfer small { color: var(--secondary); overflow-wrap: anywhere; }
 .configuration-transfer .configuration-notice { color: var(--success); }
-.configuration-transfer .actions { flex: none; }
+.configuration-transfer .actions { flex: none; flex-wrap: wrap; }
+.transfer-dialog fieldset { display: grid; gap: 10px; border: 0; min-width: 0; padding: 16px; margin: 0; max-height: 76vh; overflow: auto; }
+.transfer-dialog .configuration-preview { overflow-wrap: anywhere; max-height: 35vh; }
+.transfer-dialog label { display: flex; gap: 8px; padding: 6px 0; align-items: center; }
+.transfer-dialog input[type=checkbox] { width: auto; flex: none; }
+.transfer-dialog input, .transfer-dialog select { min-width: 0; }
+.configuration-transfer [role=alert] { color: #c84237; }
 .configuration-preview { max-height: 240px; overflow: auto; border-block: 1px solid var(--line); }
 .configuration-preview > div { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; }
 .configuration-preview span { overflow-wrap: anywhere; }

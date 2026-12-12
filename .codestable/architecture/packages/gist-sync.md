@@ -13,6 +13,7 @@
 - `GistSync/internal/settings/`：配置集元数据持久化、旧格式迁移和系统凭证存取；是 Token、主密码和配置状态的唯一持久化入口。
 - `GistSync/internal/syncflow/`：Gist 清单、快照、加密上传、冲突预检和按条目恢复。
 - `GistSync/internal/gistapi/`：GitHub Gist API 适配。
+- [snapshot/file.go](../../../GistSync/snapshot/file.go) 对同仓应用开放独立密文文件的读写核验，只使用指定的 Secret Gist，不进入 GistSync 的配置集、清单和凭据生命周期。
 - `GistSync/internal/security/`：加解密。
 - `GistSync/internal/pathmap/`、`profileutil/`：路径模板、标识和相对路径规范化。
 - `GistSync/frontend/`：Vue 页面、状态协调和 Wails 调用；不直接访问文件系统、凭证库或 GitHub API。

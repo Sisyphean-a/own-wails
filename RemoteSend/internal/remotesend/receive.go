@@ -29,6 +29,12 @@ type ReceiveInput struct {
 	OperationID string `json:"operationId"`
 	RemotePath  string `json:"remotePath"`
 }
+type receiveAttempt struct {
+	server    Server
+	directory string
+	request   receiveRequest
+}
+
 type receiveRequest struct {
 	path string
 	info os.FileInfo
@@ -42,6 +48,22 @@ func (e *Engine) receiveBrowser() bool {
 
 // Rule: 同一接收窗口的浏览和下载共用已核对身份的连接，只有列出的普通文件可提交。
 func (e *Engine) OpenReceiver(server Server, directory string) (Snapshot, error) {
+	return e.openReceiver(server, directory, nil, false)
+}
+
+// 重试只复用失败任务已授权的选择，不复用连接、密码输入或覆盖决定。
+func (e *Engine) RetryReceive(operationID string, server Server, directory string, copyFile bool) (Snapshot, error) {
+	e.mu.Lock()
+	last := e.lastReceive
+	valid := operationID == e.snapshot.OperationID && e.snapshot.Kind == "receive" && e.snapshot.State == "failed" && len(e.snapshot.Files) == 1 && last.request.info != nil && last.server.ID == server.ID && sameLogin(last.server, server) && last.directory == directory
+	e.mu.Unlock()
+	if !valid {
+		return Snapshot{}, Failure("INVALID_INPUT", "获取任务或服务器已变化，请重新连接并选择文件")
+	}
+	return e.openReceiver(server, directory, &last.request, copyFile)
+}
+
+func (e *Engine) openReceiver(server Server, directory string, retry *receiveRequest, copyFile bool) (Snapshot, error) {
 	if !filepath.IsAbs(directory) {
 		return Snapshot{}, Failure("LOCAL_PATH_FAILED", "接收目录必须为绝对路径")
 	}
@@ -49,13 +71,21 @@ func (e *Engine) OpenReceiver(server Server, directory string) (Snapshot, error)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	initial, err := e.begin("receive", server, "", nil, func(ctx context.Context) error {
+	var files []File
+	if retry != nil {
+		name := downloadName(retry.path, copyFile)
+		files = []File{{ID: NewID(), Name: name, RemotePath: retry.path, LocalPath: filepath.Join(directory, name), State: "pending", BytesSent: "0"}}
+	}
+	initial, err := e.begin("receive", server, "", files, func(ctx context.Context) error {
 		defer target.Close()
 		c, err := e.connect(ctx, server, nil)
 		if err != nil {
 			return err
 		}
 		defer c.Close()
+		if retry != nil {
+			return e.downloadOne(ctx, c, target, *retry, files[0].Name, copyFile)
+		}
 		home, err := c.sftp.Getwd()
 		if err != nil {
 			return Failure("REMOTE_PATH_FAILED", "无法取得服务器登录目录")
@@ -87,7 +117,10 @@ func (e *Engine) OpenReceiver(server Server, directory string) (Snapshot, error)
 			session.mu.Lock()
 			defer session.mu.Unlock()
 			c.raw.pause(false)
-			return e.downloadOne(ctx, c, target, request)
+			e.mu.Lock()
+			e.lastReceive = receiveAttempt{server, directory, request}
+			e.mu.Unlock()
+			return e.downloadOne(ctx, c, target, request, path.Base(request.path), false)
 		}
 	})
 	if err != nil {
@@ -130,9 +163,17 @@ func validDownloadName(name string) bool {
 	return true
 }
 
-func (e *Engine) downloadOne(ctx context.Context, c *connection, destination *downloadDirectory, request receiveRequest) (resultErr error) {
+func downloadName(remote string, copyFile bool) string {
+	name := path.Base(remote)
+	if !copyFile {
+		return name
+	}
+	ext := path.Ext(name)
+	return strings.TrimSuffix(name, ext) + " - 副本-" + NewID()[:8] + ext
+}
+
+func (e *Engine) downloadOne(ctx context.Context, c *connection, destination *downloadDirectory, request receiveRequest, name string, copyFile bool) (resultErr error) {
 	directory := destination.path
-	name := path.Base(request.path)
 	if !validDownloadName(name) {
 		return Failure("LOCAL_PATH_FAILED", "远程文件名无法安全保留为 Windows 文件名")
 	}
@@ -165,6 +206,9 @@ func (e *Engine) downloadOne(ctx context.Context, c *connection, destination *do
 		return err
 	}
 	overwrite := false
+	if exists && copyFile {
+		return Failure("LOCAL_COMMIT_FAILED", "副本名称已被使用，请重新另存")
+	}
 	if exists {
 		answer, err := e.ask(ctx, "file_conflict", "处理本地同名文件", "本地已有同名文件；覆盖后无法撤销", map[string]string{"localPath": file.LocalPath}, c.raw)
 		if err != nil {
@@ -173,6 +217,9 @@ func (e *Engine) downloadOne(ctx context.Context, c *connection, destination *do
 		if answer.Decision == "skip" {
 			e.file(0, func(f *File) { f.State = "skipped" })
 			return nil
+		}
+		if err = destination.checkWritableTarget(name); err != nil {
+			return err
 		}
 		overwrite = true
 	}
@@ -239,6 +286,9 @@ func (e *Engine) downloadOne(ctx context.Context, c *connection, destination *do
 	exists, err = destination.target(name)
 	if err != nil {
 		return err
+	}
+	if exists && copyFile {
+		return Failure("LOCAL_COMMIT_FAILED", "副本名称已被使用，请重新另存")
 	}
 	if exists && !overwrite {
 		answer, err := e.ask(ctx, "file_conflict", "处理本地同名文件", "获取期间本地出现同名文件，请确认是否覆盖", map[string]string{"localPath": file.LocalPath}, c.raw)

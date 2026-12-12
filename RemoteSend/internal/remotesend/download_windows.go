@@ -56,7 +56,7 @@ func (d *downloadDirectory) target(name string) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, err
+		return false, localCommitError(err)
 	}
 	defer windows.CloseHandle(h)
 	var info windows.ByHandleFileInformation
@@ -68,11 +68,36 @@ func (d *downloadDirectory) target(name string) (bool, error) {
 	}
 	return true, nil
 }
+func (d *downloadDirectory) checkWritableTarget(name string) error {
+	h, err := d.open(name, windows.FILE_READ_ATTRIBUTES, windows.FILE_OPEN)
+	if errors.Is(err, windows.STATUS_OBJECT_NAME_NOT_FOUND) {
+		return nil
+	}
+	if err != nil {
+		return localCommitError(err)
+	}
+	defer windows.CloseHandle(h)
+	var info windows.ByHandleFileInformation
+	if err = windows.GetFileInformationByHandle(h, &info); err != nil {
+		return err
+	}
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_READONLY != 0 {
+		return Failure("LOCAL_READ_ONLY", "本机同名文件只读。请取消只读后重试，或另存副本。")
+	}
+	return nil
+}
+func localCommitError(err error) error {
+	if errors.Is(err, windows.STATUS_ACCESS_DENIED) || errors.Is(err, windows.STATUS_SHARING_VIOLATION) || errors.Is(err, windows.STATUS_CANNOT_DELETE) {
+		return Failure("LOCAL_COMMIT_FAILED", "Windows 拒绝保存。请关闭占用文件的程序、检查目录写入权限后重试，或另存副本。")
+	}
+	return Failure("LOCAL_COMMIT_FAILED", "未能提交本地文件，未预先删除原文件："+err.Error())
+}
+
 func (d *downloadDirectory) create() (*downloadTemporary, error) {
 	name := ".remotesend-" + NewID() + ".part"
 	h, err := d.open(name, windows.GENERIC_WRITE|windows.DELETE, windows.FILE_CREATE)
 	if err != nil {
-		return nil, err
+		return nil, Failure("LOCAL_CREATE_FAILED", "无法在接收目录创建临时文件，请检查目录写入权限和磁盘空间："+err.Error())
 	}
 	p := filepath.Join(d.path, name)
 	return &downloadTemporary{directory: d, file: os.NewFile(uintptr(h), p), path: p}, nil
@@ -99,7 +124,7 @@ func (t *downloadTemporary) commit(name string, replace bool) error {
 	copy(unsafe.Slice((*uint16)(unsafe.Pointer(&buf[offset])), len(n)), n)
 	var status windows.IO_STATUS_BLOCK
 	if err = windows.NtSetInformationFile(windows.Handle(t.file.Fd()), &status, &buf[0], uint32(len(buf)), windows.FileRenameInformation); err != nil {
-		return Failure("LOCAL_COMMIT_FAILED", "无法安全提交本地文件，原文件未预先删除："+err.Error())
+		return localCommitError(err)
 	}
 	t.committed = true
 	return t.file.Close()

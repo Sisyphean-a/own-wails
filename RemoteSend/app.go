@@ -23,17 +23,20 @@ type Bootstrap struct {
 	SelectionError *core.Fault        `json:"selectionError"`
 }
 type App struct {
-	ctx           context.Context
-	mu            sync.Mutex
-	launch        core.Launch
-	store         *core.Store
-	engine        *core.Engine
-	browserEngine *core.Engine
-	integration   *integration.Service
-	dirty         bool
-	closing       bool
-	allowClose    bool
-	lastServerID  string
+	ctx                   context.Context
+	mu                    sync.Mutex
+	launch                core.Launch
+	store                 *core.Store
+	engine                *core.Engine
+	browserEngine         *core.Engine
+	integration           *integration.Service
+	dirty                 bool
+	closing               bool
+	allowClose            bool
+	lastServerID          string
+	transfer              *core.Transfer
+	lockedImport          []byte
+	pendingSync, autoSync *syncSession
 }
 
 func newApp(root string, launch core.Launch) *App {
@@ -213,6 +216,23 @@ func (a *App) OpenReceiver(serverID string) core.Result {
 	}
 	snapshot, err := a.engine.OpenReceiver(server, a.launch.LocalDirectory)
 	return core.ResultOf(snapshot, err)
+}
+func (a *App) RetryReceive(operationID string, copyFile bool) core.Result {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closing || a.launch.Mode != "receive" || a.busy() {
+		return core.ResultOf(nil, core.Failure("TASK_BUSY", "请先结束当前获取或连接操作"))
+	}
+	last, err := a.engine.Snapshot(operationID)
+	if err != nil {
+		return core.ResultOf(nil, err)
+	}
+	server, err := a.store.Find(last.ServerID)
+	if err != nil {
+		return core.ResultOf(nil, err)
+	}
+	next, err := a.engine.RetryReceive(operationID, server, a.launch.LocalDirectory, copyFile)
+	return core.ResultOf(next, err)
 }
 func (a *App) ReceiveFile(input core.ReceiveInput) core.Result {
 	if a.launch.Mode != "receive" {

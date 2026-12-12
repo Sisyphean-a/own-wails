@@ -29,6 +29,7 @@ type Engine struct {
 	cancel            context.CancelFunc
 	done              chan struct{}
 	receive           chan receiveRequest
+	lastReceive       receiveAttempt
 	pending           chan Answer
 	emit              func(Snapshot)
 }

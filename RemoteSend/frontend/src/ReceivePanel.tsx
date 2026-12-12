@@ -121,6 +121,8 @@ export function ReceivePanel({ boot, settings, snapshot, working, error, run, ru
 
   const disabledReason = reading ? "正在读取目录，请稍候" : !connected ? "请先连接服务器" : !selected ? "请先选择一个远程文件" : "获取到当前文件夹";
   const start = () => void run(() => runOperation(() => api.openReceiver(serverId)));
+  const retryable = snapshot?.state === "failed" && file && snapshot.serverId === serverId && snapshot.error?.code !== "REMOTE_SOURCE_CHANGED";
+  const retry = (copyFile: boolean) => void run(() => runOperation(() => api.retryReceive(snapshot!.operationId, copyFile)));
   const disconnect = () => void run(() => api.cancel(snapshot!.operationId));
   const acquire = () => void run(() => api.receiveFile(snapshot!.operationId, selected));
 
@@ -158,6 +160,10 @@ export function ReceivePanel({ boot, settings, snapshot, working, error, run, ru
       </div> : null}
       {failure && <div className="receive-error" role="alert">
         <span>{failure.message}</span>
+        {retryable && <>
+          {snapshot.error?.code?.startsWith("LOCAL_") && <button disabled={working} title="重新下载到当前目录，用新文件名保存，不覆盖已有文件" onClick={() => retry(true)}>另存副本</button>}
+          <button className="primary" disabled={working} title={`重新连接并获取 ${file.remotePath}`} onClick={() => retry(false)}>重试获取</button>
+        </>}
         {connected && readError && <button onClick={() => void load(path || snapshot!.browser!.path)} disabled={reading}>重试读取</button>}
       </div>}
     </section>
@@ -180,7 +186,7 @@ export function ReceivePanel({ boot, settings, snapshot, working, error, run, ru
           {snapshot.state === "awaiting_input" && <span>请完成连接确认。</span>}
         </div>}
         {ended && !page && !failure && <div className="receive-empty"><strong>连接已结束</strong><span>重新连接即可继续浏览。</span></div>}
-        {failure && !page && <div className="receive-empty"><strong>远程文件暂不可用</strong><span>{connected ? "重试读取目录，或输入其他路径。" : "请检查提示后重新连接。"}</span></div>}
+        {failure && !page && <div className="receive-empty"><strong>{retryable ? file.name : "远程文件暂不可用"}</strong><span>{retryable ? "处理上方问题后，可直接重试获取。" : connected ? "重试读取目录，或输入其他路径。" : "请检查提示后重新连接。"}</span></div>}
         {page && !connected && <div className="receive-list-note">{active ? "正在获取 · 目录暂不可操作" : "连接已关闭 · 上次读取的目录"}</div>}
         {visibleEntries.map(entry => {
           const isSelected = selected === entry.path;

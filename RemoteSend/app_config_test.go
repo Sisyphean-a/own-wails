@@ -1,32 +1,27 @@
 package main
 
-import (
-	"testing"
-
-	core "github.com/xiakn/remotesend/internal/remotesend"
-)
+import "testing"
 
 func TestConfigurationMigrationRequiresCleanManagerAndExplicitImport(t *testing.T) {
 	a, _ := sendingApp(t)
-	incoming := core.Settings{SchemaVersion: 1, Servers: []core.Server{{ID: core.NewID(), Name: "迁移服务器", Host: "example.test", Port: 22, Username: "user", AuthType: "password"}}}
+	blocked := func() {
+		t.Helper()
+		if a.ApplyTransfer(nil, false).OK || a.ExportSettings(nil, "", false, false).OK || a.PreviewTransfer("restore", "", "", "", false).OK || a.AutoTransfer().OK || a.CheckSettings().OK {
+			t.Fatal("窗口允许未授权的配置迁移")
+		}
+	}
 	for _, mode := range []string{"send", "receive"} {
 		a.launch.Mode = mode
-		if a.ImportSettings(incoming).OK || a.ExportSettings().OK || a.ReadSettingsImport().OK {
-			t.Fatal("非管理窗口可迁移配置")
-		}
+		blocked()
 	}
 	a.launch.Mode = "manage"
 	a.SetDirty(true)
-	if a.ImportSettings(incoming).OK || a.ExportSettings().OK || a.ReadSettingsImport().OK {
-		t.Fatal("未保存的表单允许被迁移操作覆盖")
-	}
+	blocked()
 	a.SetDirty(false)
 	a.closing = true
-	if a.ImportSettings(incoming).OK {
-		t.Fatal("关闭窗口时允许导入")
-	}
+	blocked()
 	a.closing = false
-	if result := a.ImportSettings(incoming); !result.OK || len(result.Data.(core.Settings).Servers) != 2 {
-		t.Fatalf("管理窗口无法确认导入：%+v", result)
+	if a.ApplyTransfer(nil, false).OK || !a.CheckSettings().OK {
+		t.Fatal("管理窗口需要先预览再提交")
 	}
 }

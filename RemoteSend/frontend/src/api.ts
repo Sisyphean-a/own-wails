@@ -14,6 +14,7 @@ export interface Directory {
 }
 export interface Server {
   id: string;
+  syncId?: string;
   name: string;
   host: string;
   port: number;
@@ -149,15 +150,20 @@ export async function bootstrap() {
 export async function settings() {
   return unwrap<Settings>(go.GetSettings());
 }
-export async function exportSettings() {
-  return unwrap<string>(go.ExportSettings());
+export interface Change {
+  ID: string; Kind: string; Detail: string;
+  Local: Server | null; Incoming: Server | null;
+  Credential: boolean; Key: boolean; Missing: boolean; Retained: boolean;
 }
-export async function readSettingsImport() {
-  return unwrap<Settings | null>(go.ReadSettingsImport());
-}
-export async function importSettings(settings: Settings) {
-  return unwrap<Settings>(go.ImportSettings(new models.Settings(settings)));
-}
+export const exportSettings = (ids: string[], password: string, plain: boolean, keys: boolean) =>
+  unwrap<string>(go.ExportSettings(ids, password, plain, keys));
+export const previewTransfer = (mode: string, password: string, token: string, id: string, keys: boolean) =>
+  unwrap<Change[] | null>(go.PreviewTransfer(mode, password, token, id, keys));
+export const applyTransfer = (choices: Record<string, string>, auto: boolean) =>
+  unwrap<Settings>(go.ApplyTransfer(choices, auto));
+export const autoTransfer = () => unwrap<Settings>(go.AutoTransfer());
+export const checkSettings = () => unwrap<string>(go.CheckSettings());
+export const cancelTransfer = go.CancelTransfer;
 export async function save(s: Settings, secrets: Record<string, SecretChange>) {
   return unwrap<Settings>(
     go.SaveSettings(new models.SaveInput({ settings: s, secrets })),
@@ -220,6 +226,9 @@ export async function openBrowser(server: Server, secret: string | null) {
 }
 export async function openReceiver(serverId: string) {
   return unwrap<Snapshot>(go.OpenReceiver(serverId));
+}
+export async function retryReceive(operationId: string, copyFile: boolean) {
+  return unwrap<Snapshot>(go.RetryReceive(operationId, copyFile));
 }
 export async function receiveFile(operationId: string, remotePath: string) {
   return unwrap<void>(go.ReceiveFile(new models.ReceiveInput({ operationId, remotePath })));

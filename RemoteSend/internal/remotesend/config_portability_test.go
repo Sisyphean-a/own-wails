@@ -2,11 +2,11 @@ package remotesend
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
-	"sync"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -23,7 +23,7 @@ func TestSettingsMigrationRoundTripPreservesLocalCredentialsAndDirectories(t *te
 	if _, err := source.Save(SaveInput{Settings: settings, Secrets: map[string]SecretChange{server.ID: {Operation: "set", Value: "source-password"}}}); err != nil {
 		t.Fatal(err)
 	}
-	blob, err := source.ExportSettings()
+	blob, err := source.Export([]string{server.ID}, "", true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,6 +39,7 @@ func TestSettingsMigrationRoundTripPreservesLocalCredentialsAndDirectories(t *te
 	}
 	target := testStore(t)
 	local := server
+	local.ID = NewID()
 	local.Host = "local.example"
 	if _, err := target.Save(SaveInput{Settings: Settings{SchemaVersion: 1, Servers: []Server{local}}, Secrets: map[string]SecretChange{local.ID: {Operation: "set", Value: "local-password"}}}); err != nil {
 		t.Fatal(err)
@@ -52,7 +53,7 @@ func TestSettingsMigrationRoundTripPreservesLocalCredentialsAndDirectories(t *te
 	// Rule: 即使页面伪造凭据状态或复用本机 ID，新增服务器也不能获取本机已有秘密。
 	incoming.Servers[0].RememberSecret = true
 	incoming.Servers[0].HasSavedSecret = true
-	merged, err := target.ImportSettings(incoming)
+	merged, err := importPlain(target, incoming)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +94,7 @@ func TestSettingsImportWithoutDirectoriesCanBeDisplayedAndSaved(t *testing.T) {
 		t.Fatal("无目录的导入预览没有提供可展示的空列表：", err)
 	}
 	store := testStore(t)
-	merged, err := store.ImportSettings(Settings{SchemaVersion: 1, Servers: []Server{server}})
+	merged, err := importPlain(store, Settings{SchemaVersion: 1, Servers: []Server{server}})
 	if err != nil || merged.Servers[0].Directories == nil {
 		t.Fatal("导入结果没有提供可展示的空列表：", err)
 	}
@@ -140,7 +141,7 @@ func TestImportedMissingPrivateKeysDoNotBlockOtherConfigurationEdits(t *testing.
 	key.AuthType = "privateKey"
 	key.PrivateKeyPath = filepath.Join(t.TempDir(), "not-on-this-computer")
 	other := testServer()
-	imported, err := store.ImportSettings(Settings{SchemaVersion: 1, Servers: []Server{key, other}})
+	imported, err := importPlain(store, Settings{SchemaVersion: 1, Servers: []Server{key, other}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +171,7 @@ func TestSettingsImportWriteFailureLeavesOriginalConfigurationAndSecrets(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = store.ImportSettings(Settings{SchemaVersion: 1, Servers: []Server{testServer()}})
+	_, err = importPlain(store, Settings{SchemaVersion: 1, Servers: []Server{testServer()}})
 	windows.CloseHandle(h)
 	if err == nil {
 		t.Fatal("真实替换失败没有返回错误")
@@ -183,7 +184,7 @@ func TestSettingsImportWriteFailureLeavesOriginalConfigurationAndSecrets(t *test
 	if err = os.WriteFile(path, []byte("corrupt"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.ImportSettings(Settings{SchemaVersion: 1, Servers: []Server{testServer()}}); err == nil {
+	if _, err = importPlain(store, Settings{SchemaVersion: 1, Servers: []Server{testServer()}}); err == nil {
 		t.Fatal("损坏本机配置被导入覆盖")
 	}
 	after, _ = os.ReadFile(path)
@@ -199,7 +200,7 @@ func TestSettingsTransferSizeLimitDoesNotProduceUnimportableExport(t *testing.T)
 	if _, err := store.Save(SaveInput{Settings: Settings{SchemaVersion: 1, Servers: []Server{server}}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.ExportSettings(); err == nil {
+	if _, err := store.Export([]string{server.ID}, "", true, false); err == nil {
 		t.Fatal("导出生成了超过导入上限的文件")
 	}
 	if _, err := DecodeSettingsExport(bytes.Repeat([]byte(" "), MaxSettingsTransferBytes+1)); err == nil {
@@ -207,19 +208,38 @@ func TestSettingsTransferSizeLimitDoesNotProduceUnimportableExport(t *testing.T)
 	}
 }
 
-func TestConcurrentSettingsImportsMergeUnderSettingsLock(t *testing.T) {
-	store := testStore(t)
-	var wg sync.WaitGroup
-	for range 2 {
-		wg.Go(func() {
-			if _, err := store.ImportSettings(Settings{SchemaVersion: 1, Servers: []Server{testServer()}}); err != nil {
-				t.Error(err)
-			}
-		})
+func importPlain(store *Store, st Settings) (Settings, error) {
+	b, e := json.Marshal(settingsExport{"RemoteSend", 1, st})
+	if e != nil {
+		return Settings{}, e
 	}
-	wg.Wait()
-	merged, err := store.Read()
-	if err != nil || len(merged.Servers) != 2 {
-		t.Fatal("并发导入丢失已保存服务器：", err)
+	plan, e := store.PlanFile(b, "")
+	if e != nil {
+		return Settings{}, e
+	}
+	choices := map[string]string{}
+	for _, row := range plan.Preview() {
+		choices[row.ID] = "remote"
+	}
+	return store.Apply(context.Background(), plan, choices)
+}
+
+func TestConcurrentSettingsImportRejectsStalePreview(t *testing.T) {
+	store := testStore(t)
+	data, _ := plainExport(Settings{1, []Server{testServer()}})
+	plan, e := store.PlanFile(data, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	other := testServer()
+	if _, e = importPlain(store, Settings{1, []Server{other}}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = store.Apply(t.Context(), plan, nil); e == nil {
+		t.Fatal("过期预览覆盖了并发修改")
+	}
+	got, e := store.Read()
+	if e != nil || len(got.Servers) != 1 || identity(got.Servers[0]) != other.ID {
+		t.Fatal(got, e)
 	}
 }

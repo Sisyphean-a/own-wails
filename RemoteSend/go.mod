@@ -2,6 +2,10 @@ module github.com/xiakn/remotesend
 
 go 1.26.0
 
+replace GistSync => ../GistSync
+
+require GistSync v0.0.0
+
 require (
 	github.com/google/uuid v1.6.0
 	github.com/pkg/sftp v1.13.10
