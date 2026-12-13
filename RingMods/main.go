@@ -10,6 +10,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 )
 
 //go:embed all:frontend/dist
@@ -25,13 +26,28 @@ func main() {
 		source: filepath.Join(local, "garyttierney/me3/config/profiles/eldenring-4mods.me3"),
 		home:   filepath.Join(local, "RingMods"),
 	}
+	var dirty atomic.Bool
 	err := wails.Run(&options.App{
 		Title: "赐福 · 艾尔登法环模组管理", Width: 1160, Height: 740, MinWidth: 1100, MinHeight: 700,
 		BackgroundColour:   options.NewRGB(11, 18, 32),
 		AssetServer:        &assetserver.Options{Assets: assets},
 		DragAndDrop:        &options.DragAndDrop{EnableFileDrop: true},
 		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: "f68612cb-e5e3-4cf2-bcff-de9f0ab47378"},
-		OnStartup:          func(ctx context.Context) { app.ctx = ctx },
+		OnStartup: func(ctx context.Context) {
+			app.ctx = ctx
+			runtime.EventsOn(ctx, "config:dirty", func(v ...interface{}) {
+				if len(v) == 1 {
+					dirty.Store(v[0] == true)
+				}
+			})
+		},
+		OnBeforeClose: func(ctx context.Context) bool {
+			if !dirty.Load() {
+				return false
+			}
+			answer, e := runtime.MessageDialog(ctx, runtime.MessageDialogOptions{Type: runtime.QuestionDialog, Title: "退出模组管理", Message: "配置尚未保存，放弃修改并退出？", Buttons: []string{"Yes", "No"}, DefaultButton: "No", CancelButton: "No"})
+			return e != nil || answer != "Yes"
+		},
 		OnShutdown: func(context.Context) {
 			app.mu.Lock()
 			defer app.mu.Unlock()

@@ -1,5 +1,6 @@
 import { List, Toggle, Inspect, Install, Discard, Rename, Launch, Pick, SetNexus, CheckUpdates, CancelUpdateCheck } from './wailsjs/go/main/App'
 import { OnFileDrop, BrowserOpenURL } from './wailsjs/runtime/runtime'
+import { openEditor } from './editor'
 
 const $ = id => document.getElementById(id)
 const known = {
@@ -135,7 +136,11 @@ function details(m) {
   heading.className = 'heading'
   const edit = node('button','修改名称')
   edit.onclick = () => rename(m)
-  heading.append(title,edit)
+  const config = node('button','编辑配置')
+  config.onclick = () => openEditor(m.Path,name)
+  config.disabled = !!m.Problem
+  config.title = m.Problem || '查看和修改模组配置'
+  heading.append(title,edit,config)
   box.append(heading,node('p',desc),sourcePanel(m),node('h3',m.Kind==='natives'?'插件路径':'资源目录'),node('code',m.Path))
   if (m.Source) box.append(node('h3','来源包'),node('code',m.Source))
   if (m.Problem) {

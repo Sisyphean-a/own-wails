@@ -71,5 +71,37 @@
     <div class="actions"><button type="button" id="cancel-import" autofocus>取消</button><button class="primary" id="confirm-import" value="install">安装所选</button></div>
   </form>
 </dialog>
+<dialog id="editor" aria-labelledby="editor-title">
+  <div class="edit-head">
+    <h2 id="editor-title">编辑配置</h2>
+    <select id="config-file" aria-label="配置文件"></select>
+    <input type="search" id="config-search" placeholder="查找内容 · Ctrl+F" aria-label="查找配置内容">
+    <button id="config-find">查找下一个</button>
+    <span id="config-summary" hidden></span>
+  </div>
+  <div class="config-modes">
+    <button id="config-visual" aria-pressed="false">可视化</button>
+    <button id="config-raw" aria-pressed="true">原文</button>
+    <code id="config-path"></code>
+  </div>
+  <div id="config-panel" hidden>
+    <div id="config-groups" role="group" aria-label="设置分组"></div>
+    <div id="config-fields"></div>
+  </div>
+  <textarea id="config-text" aria-label="配置文件内容" spellcheck="false" wrap="off" autocapitalize="off"></textarea>
+  <div id="config-feedback" role="status"></div>
+  <div class="edit-actions">
+    <button id="config-reload">重新读取</button>
+    <button id="config-restore">载入上次备份</button>
+    <span id="config-info"></span>
+    <button id="config-close">关闭</button>
+    <button id="config-save" class="primary" title="保存配置 (Ctrl+S)">保存配置</button>
+  </div>
+</dialog>
+<dialog id="discard-config" role="alertdialog" aria-labelledby="discard-title">
+  <h2 id="discard-title">放弃未保存的修改？</h2>
+  <p>当前编辑内容将丢失，磁盘文件不会改变。</p>
+  <form method="dialog"><button value="no" autofocus>继续编辑</button><button value="yes">放弃修改</button></form>
+</dialog>
 <script type="module" src="/main.js"></script>
 </body></html>

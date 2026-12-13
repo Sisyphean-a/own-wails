@@ -1,0 +1,43 @@
+#detail .heading h2{margin-right:auto}
+#editor[open]{display:grid;grid-template-rows:auto auto minmax(0,1fr) auto auto;gap:12px;width:94vw;height:90dvh;padding:16px;overflow:hidden}
+.edit-head,.edit-actions{display:flex;gap:8px;align-items:center}
+#editor-title,#config-path{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#editor-title{max-width:32%;margin-right:auto}
+#config-file{max-width:32%;height:32px;background:var(--group);font:inherit;border:1px solid var(--edge);border-radius:6px;padding:4px 8px;color:var(--text)}
+#config-search{width:220px}
+#config-text{resize:none;width:100%;height:100%;min-height:0;user-select:text;padding:12px 16px;border-radius:6px;background:var(--app);color:var(--text);border:1px solid var(--edge);font:13px/20px 'Cascadia Code',Consolas,'Microsoft YaHei',monospace;tab-size:4;white-space:pre}
+#config-info{margin-left:auto;color:var(--muted)}
+#config-feedback{line-height:18px;max-height:72px;overflow:auto;user-select:text}
+#editor.waiting #config-text,#editor.waiting #config-panel{opacity:.55}
+.config-modes{display:flex;align-items:center;gap:4px}
+.config-modes button{border:0;border-radius:0;border-bottom:2px solid transparent;color:var(--muted);background:transparent}
+.config-modes [aria-pressed=true]{font-weight:600;color:var(--text);border-color:var(--blue)}
+#config-path{margin-left:12px}
+#config-summary,#config-groups span{color:var(--muted)}
+#config-panel{display:grid;grid-template-columns:200px minmax(0,1fr);background:var(--app);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+#config-groups,#config-fields{overflow:auto;min-height:0}
+#config-groups{border-right:1px solid var(--line);background:var(--group);padding-block:8px}
+#config-groups button{display:flex;justify-content:space-between;width:100%;height:36px;padding:4px 16px;border:0;border-left:2px solid transparent;border-radius:0;outline-offset:-2px}
+#config-groups [aria-pressed=true]{background:rgba(59,130,246,.12);border-left-color:var(--blue);font-weight:600}
+#config-fields{padding:0 16px 12px;scroll-padding-top:44px}
+#config-fields h3{position:sticky;top:0;background:var(--panel);border-bottom:1px solid var(--line);margin-inline:-16px;padding:8px 16px;z-index:1;font-weight:600}
+#config-fields>p{padding:20px 0}
+.config-row{display:grid;grid-template-columns:1fr minmax(200px,36%);align-items:center;gap:16px;min-height:48px;padding:8px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.config-row code{margin-left:12px}
+.config-row p:not(:empty){margin-top:4px}
+.config-row.modified strong:after{content:' · 已修改';font-size:12px;color:#f59e0b}
+.field-control{display:flex;align-items:center;justify-content:flex-end;gap:12px}
+.field-control select{font:inherit;background:var(--group);color:var(--text);border:1px solid var(--edge);border-radius:6px;padding:4px 8px;height:32px;min-width:160px;max-width:100%}
+.field-control input[type=text]{width:100%;user-select:text}
+.field-control input[inputmode=decimal]{width:100px;text-align:right}
+.field-control input[aria-invalid=true]{border-color:var(--error)}
+.field-control input[type=range]{accent-color:var(--blue);width:100%;padding:0;cursor:pointer}
+.field-control button{gap:8px;border:0;background:transparent;color:var(--muted);padding:4px}
+.field-control button:after{content:'';width:40px;height:22px;border-radius:12px;background:radial-gradient(circle at 11px,var(--text) 7px,transparent 8px),#2e3d52;outline:1px solid var(--edge);outline-offset:-1px}
+.field-control [aria-pressed=true]{color:var(--text)}
+.field-control [aria-pressed=true]:after{background:radial-gradient(circle at 29px,var(--app) 7px,transparent 8px),var(--blue);outline:none}
+@media(max-width:900px){#config-panel{grid-template-columns:160px 1fr}.config-row{grid-template-columns:1fr;gap:4px}#config-summary{display:none}}
+#editor.waiting #config-feedback:before{content:'';display:inline-block;width:12px;height:12px;margin-right:8px;border:2px solid var(--edge);border-top-color:transparent;border-radius:50%;vertical-align:middle;animation:spin 1s linear infinite}
+#discard-config button[value=yes]{color:var(--error)}
+@media(prefers-reduced-motion:reduce){#editor.waiting #config-feedback:before{animation:none}}
+@media(max-width:900px){.edit-head,.edit-actions{flex-wrap:wrap}#editor-title{max-width:100%}#config-search{flex:1}}
