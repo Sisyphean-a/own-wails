@@ -1,0 +1,8 @@
+{
+  "name": "RingMods",
+  "outputfilename": "RingMods",
+  "frontend:install": "npm ci",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run dev",
+  "frontend:dev:serverUrl": "auto"
+}

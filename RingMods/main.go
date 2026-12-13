@@ -1,0 +1,56 @@
+package main
+
+import (
+	"context"
+	"embed"
+	"fmt"
+	"github.com/wailsapp/wails/v2"
+	"github.com/wailsapp/wails/v2/pkg/options"
+	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"os"
+	"path/filepath"
+)
+
+//go:embed all:frontend/dist
+var assets embed.FS
+
+func main() {
+	local := os.Getenv("LOCALAPPDATA")
+	if local == "" {
+		panic("找不到 LOCALAPPDATA")
+	}
+	app := &App{
+		exe:    filepath.Join(local, "Programs/garyttierney/me3/bin/me3.exe"),
+		source: filepath.Join(local, "garyttierney/me3/config/profiles/eldenring-4mods.me3"),
+		home:   filepath.Join(local, "RingMods"),
+	}
+	err := wails.Run(&options.App{
+		Title: "赐福 · 艾尔登法环模组管理", Width: 1160, Height: 740, MinWidth: 1100, MinHeight: 700,
+		BackgroundColour:   options.NewRGB(11, 18, 32),
+		AssetServer:        &assetserver.Options{Assets: assets},
+		DragAndDrop:        &options.DragAndDrop{EnableFileDrop: true},
+		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: "f68612cb-e5e3-4cf2-bcff-de9f0ab47378"},
+		OnStartup:          func(ctx context.Context) { app.ctx = ctx },
+		OnShutdown: func(context.Context) {
+			app.mu.Lock()
+			defer app.mu.Unlock()
+			if app.pending != nil {
+				if err := os.RemoveAll(app.pending.dir); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+				}
+			}
+		},
+		Bind: []interface{}{app},
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
+}
+
+func (a *App) Pick(folder bool) (string, error) {
+	if folder {
+		return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "选择模组目录"})
+	}
+	return runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "选择模组", Filters: []runtime.FileFilter{{DisplayName: "模组压缩包、插件或资源", Pattern: "*.zip;*.7z;*.rar;*.dll;*.dcx;*.bin"}}})
+}

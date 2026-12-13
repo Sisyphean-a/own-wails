@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>赐福 · 艾尔登法环模组管理</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div class="scope"><h1>艾尔登法环</h1><span>ME3</span><code id="profile">读取配置中…</code></div>
+  <button id="check" title="仅向 Nexus Mods 发送关联的模组 ID">检查更新</button>
+  <button id="stop-check" hidden>取消检查</button>
+  <button id="refresh" title="刷新配置" aria-label="刷新配置"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 7M20 4v7h-7"/></svg></button>
+  <button id="launch" class="primary" disabled title="正在读取配置"><svg viewBox="0 0 24 24"><path d="M6 4v16l13-8Z"/></svg>离线启动游戏</button>
+</header>
+<main>
+  <section aria-label="我的模组">
+    <div class="tools">
+      <nav aria-label="按状态筛选"><button aria-pressed="true">全部</button><button aria-pressed="false">已启用</button><button aria-pressed="false">未启用</button><button aria-pressed="false" id="updates">有更新</button></nav>
+      <input type="search" id="search" placeholder="搜索模组或文件名" aria-label="搜索模组或文件名">
+    </div>
+    <div class="viewport">
+      <div id="scroll">
+        <div class="columns"><span>模组名称</span><span class="filename">文件或目录</span><span>类型</span><span>版本状态</span><span>加载状态</span></div>
+        <div id="list"></div>
+      </div>
+      <div id="mask" hidden><span id="progress"></span></div>
+    </div>
+    <div id="pager" hidden><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></div>
+    <div class="import">
+      <svg viewBox="0 0 24 24"><path d="M12 3v12m-5-7 5-5 5 5M4 14v6h16v-6"/></svg>
+      <div><strong>拖入模组安装</strong><p>ZIP、7z、RAR、DLL、DCX、regulation.bin 或文件夹</p></div>
+      <button id="file">选文件</button><button id="folder">选文件夹</button>
+    </div>
+  </section>
+  <aside>
+    <div id="detail"></div>
+    <div class="config"><h2>启动配置</h2><code id="path"></code><p id="hint"></p><p>离线运行仍有风险，建议先备份存档。</p></div>
+  </aside>
+</main>
+<footer><span id="count"></span><span id="status" role="status"></span></footer>
+<div id="error" role="alert" hidden><span></span><button id="dismiss" aria-label="关闭提示">×</button></div>
+<dialog role="alertdialog" aria-labelledby="question" aria-describedby="warning"><h2 id="question">启用 DLL 插件？</h2><p id="warning"></p><form method="dialog"><button value="no" autofocus>取消</button><button class="primary" value="yes">信任并启用</button></form></dialog>
+<dialog id="source-editor" aria-labelledby="source-title">
+  <h2 id="source-title">设置 N 网来源</h2>
+  <p id="source-name"></p>
+  <form id="source-form">
+    <label>模组链接或 ID<input id="source-url" autofocus autocomplete="off" aria-describedby="source-error"></label>
+    <label>已安装版本<input id="local-version" autocomplete="off" placeholder="不确定可留空"></label>
+    <p>填写下载时的文件版本，不是游戏版本。清空链接并保存可解除关联。</p>
+    <p id="source-error" role="alert" class="issue"></p>
+    <div class="actions"><button type="button" id="detect">恢复自动识别</button><button type="button" id="close-source">取消</button><button class="primary">保存来源</button></div>
+  </form>
+</dialog>
+<dialog id="rename" aria-labelledby="rename-title">
+  <h2 id="rename-title">修改显示名称</h2>
+  <form method="dialog">
+    <label>模组名称<input id="alias" autocomplete="off" autofocus></label>
+    <p>只影响管理器中的显示与搜索，不会改动原文件。</p>
+    <div class="actions"><button type="button" id="restore">恢复默认名</button><button value="cancel" type="button" id="cancel-name">取消</button><button class="primary" value="save">保存名称</button></div>
+  </form>
+</dialog>
+<dialog id="preview" aria-labelledby="preview-title">
+  <h2 id="preview-title">选择要注册的组件</h2>
+  <code id="package"></code>
+  <p>保留整包文件以供依赖使用。只向 ME3 注册勾选项，安装后默认停用。</p>
+  <p id="choice-tip">不同版本请只选一个。DLL 可能是依赖库，按作者说明选择入口。</p>
+  <form method="dialog">
+    <div id="choices"></div>
+    <div id="notices"></div>
+    <div class="actions"><button type="button" id="cancel-import" autofocus>取消</button><button class="primary" id="confirm-import" value="install">安装所选</button></div>
+  </form>
+</dialog>
+<script type="module" src="/main.js"></script>
+</body></html>
