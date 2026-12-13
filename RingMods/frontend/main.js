@@ -404,7 +404,7 @@ $('stop-check').onclick = () => CancelUpdateCheck().catch(e=>fail(String(e)))
 $('refresh').onclick = () => run('读取配置',()=> '配置已刷新')
 $('launch').onclick = () => run('启动游戏',async()=>{
   await Launch()
-  return 'ME3 启动命令已执行'
+  return 'ME3 启动命令已执行，诊断已请求。退出游戏后查看 %LOCALAPPDATA%\\RingMods\\Stutter'
 })
 OnFileDrop((x,y,paths)=>{
   if (busy || document.querySelector('dialog[open]')) return fail('操作尚未完成，请稍后重新拖入。')

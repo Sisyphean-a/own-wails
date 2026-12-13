@@ -12,6 +12,7 @@
 | `package:logcat` | [logcat.md](packages/logcat.md) | Android Logcat 采集、过滤、状态流、详情和导出 |
 | `package:smart-announce` | [smart-announce.md](packages/smart-announce.md) | Minimax TTS 播报生成、试听、循环播放和音频导出 |
 | `package:remotesend` | [remotesend.md](packages/remotesend.md) | Windows 11 新版菜单、按需双窗口、SFTP 文件发送与只读目录多选 |
+| `shared:game-stutter` | [卡顿诊断](shared/game-stutter.md) | `RingMods/` 与 `GameStutterAnalyzer/` 的构建、会话和日志关联 |
 
 ## 运行拓扑
 
@@ -23,14 +24,16 @@ own-wails/
   ├─ logcat/               -> 独立 Wails + Go + React 应用
   ├─ SmartAnnounce/        -> 独立 Wails + Go + Vue 应用
   ├─ LanSync/              -> 独立 Wails + Go + React 应用
+  ├─ RingMods/           -> ME3 启动器（Wails）
+  ├─ GameStutterAnalyzer/ -> 独立 Windows Go 采集进程
   └─ RemoteSend/           -> 独立 Wails + Go + React 应用与 C++ Shell 扩展
 ```
 
-根目录不提供共享 Wails 宿主。每个子项目分别嵌入自己的 `frontend/dist`，分别解析自己的 `wails.json`，并使用自己的 Go 模块和前端锁文件。
+根目录不提供共享 Wails 宿主。各 Wails 应用分别嵌入自己的 `frontend/dist`，分别解析自己的 `wails.json`，并使用自己的 Go 模块和前端锁文件。
 
 ## 公共边界
 
-- 子项目之间目前没有确认过的业务共享协议；相同的 `main.go`、`app.go`、`frontend/` 等路径只是各自项目内部的同名入口，不应因此抽取共享代码。
+- 跨包协作以范围地图中明确的共享契约为限；相同的 `main.go`、`app.go`、`frontend/` 等路径只是各自项目内部的同名入口，不应因此抽取共享代码。
 - 根级 `.codestable/` 只负责范围地图和长期规则；具体实现事实仍以对应子项目代码、测试和配置为准。
 - 需要跨应用复用机制时，先确认语义和生命周期确实相同，再新增明确的共享包或共享契约。
 

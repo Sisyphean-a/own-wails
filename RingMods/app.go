@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -261,9 +262,19 @@ func (a *App) Launch() error {
 			return errors.New(m.Problem)
 		}
 	}
-	out, e := a.command("launch", "-g", "eldenring", "-p", l.Profile, "--online=false").CombinedOutput()
-	if e != nil {
-		return fmt.Errorf("ME3 启动失败：%w %s", e, strings.TrimSpace(string(out)))
+	cmd := a.command("launch", "-g", "eldenring", "-p", l.Profile, "--online=false")
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if e = cmd.Start(); e != nil {
+		return fmt.Errorf("ME3 启动失败：%w", e)
+	}
+	// ME3 可能一直等到游戏退出才返回，采集器必须先独立启动。
+	diagErr := a.recordSession(l.Mods)
+	if e = cmd.Wait(); e != nil {
+		return fmt.Errorf("ME3 启动失败：%w %s", e, strings.TrimSpace(out.String()))
+	}
+	if diagErr != nil {
+		return fmt.Errorf("已执行 ME3 启动，但卡顿记录未启动：%w", diagErr)
 	}
 	return nil
 }
