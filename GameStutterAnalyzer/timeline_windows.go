@@ -71,6 +71,25 @@ func contextAt(acts []activity, start time.Time, duration float64) string {
 
 type logPaths struct{ erd, mapDir string }
 
+func threadText(w *threadWindow) string {
+	if w == nil || len(w.Threads) == 0 {
+		return "线程样本不足"
+	}
+	hot := w.Threads[0]
+	name := strings.ReplaceAll(hot.EntryModule, "|", "／")
+	if name == "" {
+		name = "入口未知"
+	}
+	var oldest string
+	for _, t := range w.Threads {
+		if t.TID == w.OldestTID {
+			oldest = fmt.Sprintf("最早线程 #%d 运行/就绪/等待 %d/%d/%d", t.TID, t.Running, t.Ready, t.Waiting)
+			break
+		}
+	}
+	return fmt.Sprintf("窗口 %.0fms（%d 次）；最忙 #%d %s，CPU %.1fms，切换 %d 次；%s；读取 %.1f KiB，硬缺页 %d", w.End-w.Start, w.Samples, hot.TID, name, hot.CPUms, hot.Switches, oldest, float64(w.ReadBytes)/1024, w.HardFaults)
+}
+
 func timeline(path string, logs logPaths, r *report, m *monitor) error {
 	if len(m.Focus) == 0 || r.Started.IsZero() {
 		return errors.New("缺少时钟基准")
@@ -114,11 +133,19 @@ func timeline(path string, logs logPaths, r *report, m *monitor) error {
 		acts = append(acts, activity{wall(d.MS), d.Class + action})
 	}
 	sort.SliceStable(acts, func(i, j int) bool { return acts[i].at.Before(acts[j].at) })
-	b.WriteString("\n|本地时间|显示间隔|焦点|附近事件|\n|---|---:|---|---|\n")
+	if m.ThreadError != "" {
+		fmt.Fprintf(&b, "\n> 线程采样中断：%s\n", m.ThreadError)
+	}
+	for reason, n := range m.ModuleErrors {
+		fmt.Fprintf(&b, "\n- %d 次线程入口查询失败：%s\n", n, reason)
+	}
+	b.WriteString("\n线程状态为 50ms 间隔的抽样次数，不是持续时间。仅比较窗口首尾都存在的线程。入口模块不是调用栈，创建最早的线程不一定是主线程。读取量包含缓存和其他 I/O，不能等同于物理磁盘读取。\n")
+	fmt.Fprintf(&b, "\n正常对照：%s\n", threadText(r.BaselineThread))
+	b.WriteString("\n|本地时间|显示间隔|焦点|附近事件|线程与进程采样|\n|---|---:|---|---|---|\n")
 	labels := map[string]string{"foreground": "前台", "background": "后台", "switch": "切屏附近", "unknown": "不确定"}
 	for _, e := range r.Events {
 		t := wall(e.MS)
-		fmt.Fprintf(&b, "|%s|%.1f ms|%s|%s|\n", t.Format("15:04:05.000"), e.Duration, labels[e.Focus], contextAt(acts, t, e.Duration))
+		fmt.Fprintf(&b, "|%s|%.1f ms|%s|%s|%s|\n", t.Format("15:04:05.000"), e.Duration, labels[e.Focus], contextAt(acts, t, e.Duration), threadText(e.Thread))
 	}
 	f, e := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if e != nil {

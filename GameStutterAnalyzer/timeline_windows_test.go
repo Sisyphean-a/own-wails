@@ -19,7 +19,7 @@ func TestTimelineAcrossMidnight(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r := report{Started: time.Date(2026, 12, 13, 23, 59, 57, 0, time.Local), StartMS: 1000, Events: []event{{4000, 325, "foreground"}}}
+	r := report{Started: time.Date(2026, 12, 13, 23, 59, 57, 0, time.Local), StartMS: 1000, Events: []event{{MS: 4000, Duration: 325, Focus: "foreground"}}}
 	m := monitor{Focus: []focus{{990, true}, {14000, true}}}
 	path := filepath.Join(dir, "result.md")
 	if err := timeline(path, logPaths{filepath.Join(dir, "erdGameTools.log"), dir}, &r, &m); err != nil {

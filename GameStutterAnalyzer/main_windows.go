@@ -30,6 +30,7 @@ type frame struct {
 type event struct {
 	MS, Duration float64
 	Focus        string
+	Thread       *threadWindow `json:",omitempty"`
 }
 type span struct{ Start, End float64 }
 type report struct {
@@ -41,6 +42,7 @@ type report struct {
 	Incomplete     string `json:",omitempty"`
 	Events         []event
 	Baseline       *span
+	BaselineThread *threadWindow `json:",omitempty"`
 	Windows        []span
 	Frames         []frame
 }
@@ -140,7 +142,7 @@ func (c *capture) add(f frame) {
 	}
 	c.recent = append(c.recent, bufferedFrame{frame: f})
 	if f.DisplayedTime > 50 {
-		r.Events = append(r.Events, event{f.MS, f.DisplayedTime, "unknown"})
+		r.Events = append(r.Events, event{MS: f.MS, Duration: f.DisplayedTime, Focus: "unknown", Thread: c.monitor.threadWindow(f.MS, end)})
 		c.normalStart = end
 		// 较短的长帧也保留相邻帧，便于对照下一帧的 CPU/GPU 时间。
 		c.save(f.MS-250, end+250)
@@ -162,6 +164,7 @@ func (c *capture) add(f frame) {
 		c.monitor.mu.Unlock()
 		if fg && end-start >= 15000 {
 			r.Baseline = &span{start, end}
+			r.BaselineThread = c.monitor.threadWindow(start, end)
 			c.save(start, end)
 		}
 	}

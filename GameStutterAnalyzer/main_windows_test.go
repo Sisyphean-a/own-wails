@@ -26,6 +26,7 @@ func TestCapture(t *testing.T) {
 	}
 	var r report
 	c := capture{monitor: &m, report: &r}
+	sampleAt := 0
 	for i := 1000; i < 59000; {
 		d := 20
 		switch i {
@@ -33,6 +34,10 @@ func TestCapture(t *testing.T) {
 			d = 100
 		case 32000, 36000:
 			d = 120
+		}
+		// 逐帧 CSV 延迟到达时，正常对照与长帧仍应使用各自的原始时段。
+		for ; sampleAt <= i+d+1500; sampleAt += 50 {
+			m.recordThreads(threadSample{ms: float64(sampleAt), read: int64(sampleAt), threads: []threadPoint{{id: 1, created: 1}}})
 		}
 		c.add(frame{MS: float64(i), DisplayedTime: float64(d)})
 		i += d
@@ -46,6 +51,9 @@ func TestCapture(t *testing.T) {
 	}
 	if r.Baseline == nil || *r.Baseline != (span{1000, 16000}) {
 		t.Fatal(r.Baseline)
+	}
+	if r.BaselineThread == nil || r.BaselineThread.ReadBytes != 15000 || r.Events[1].Thread == nil || r.Events[1].Thread.Start != 32000 || r.Events[1].Thread.ReadBytes != 100 {
+		t.Fatal("线程窗口未与帧时钟对齐")
 	}
 	next := 17000.0
 	for _, f := range r.Frames {

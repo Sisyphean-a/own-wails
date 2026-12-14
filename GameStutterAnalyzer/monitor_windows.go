@@ -74,10 +74,13 @@ type device struct {
 }
 type sample struct{ MS, CPU, DPC, Interrupt, PagesIn, DiskReadBps, DiskLatencySec, GameReadBps, GameCPU float64 }
 type monitor struct {
-	mu      sync.Mutex
-	Focus   []focus
-	Devices []device
-	Samples []sample
+	mu            sync.Mutex
+	Focus         []focus
+	Devices       []device
+	Samples       []sample
+	recentThreads []threadSample
+	ThreadError   string         `json:",omitempty"`
+	ModuleErrors  map[string]int `json:",omitempty"`
 }
 
 func (m *monitor) watch(pid uint32, stop <-chan struct{}, ready chan<- error) error {
@@ -139,6 +142,10 @@ func (m *monitor) watch(pid uint32, stop <-chan struct{}, ready chan<- error) er
 	if r, _, _ := collect.Call(q); r != 0 {
 		return fmt.Errorf("PDH 初采: %#x", r)
 	}
+	sampler := threadSampler{pid: pid}
+	defer func() { m.ModuleErrors = sampler.moduleErrors }()
+	threads := time.NewTicker(threadInterval)
+	defer threads.Stop()
 	tick := time.NewTicker(25 * time.Millisecond)
 	defer tick.Stop()
 	metrics := time.NewTicker(250 * time.Millisecond)
@@ -160,6 +167,17 @@ func (m *monitor) watch(pid uint32, stop <-chan struct{}, ready chan<- error) er
 			return nil
 		case <-tick.C:
 			poll()
+		case <-threads.C:
+			point, err := sampler.sample()
+			if err != nil {
+				if ended, e := exited(); ended && e == nil {
+					return nil
+				}
+				m.ThreadError = err.Error()
+				threads.Stop()
+				continue
+			}
+			m.recordThreads(point)
 		case <-metrics.C:
 			if ended, e := exited(); ended || e != nil {
 				return e
