@@ -1,6 +1,6 @@
 # own-wails
 
-这是一个包含七个独立 Wails 桌面应用的单仓库。每个子目录都是一个完整项目，拥有自己的 Go 模块、Wails 配置、前端工程、测试和构建产物。
+本仓库包含八个独立的 Wails 桌面应用。每个应用拥有自己的 Go 模块、Wails 配置和前端工程。另有独立的 Windows 采集程序 `GameStutterAnalyzer/`，随 RingMods 构建。
 
 ## 子项目
 
@@ -13,6 +13,7 @@
 | `logcat/` | Go + Wails + React | Android Logcat 实时查看、过滤、详情和导出 |
 | `SmartAnnounce/` | Go + Wails + Vue | 基于 Minimax TTS 的超市播报生成和音频导出 |
 | [`RemoteSend/`](RemoteSend/README.md) | Go + Wails + React + C++ | Windows 11 新版右键 SFTP 文件发送、远程常用目录多选（需签名安装） |
+| [`RingMods/`](RingMods/README.md) | Go + Wails + JavaScript | 管理《艾尔登法环》ME3 模组，检查 Nexus Mods 更新、编辑配置并离线启动游戏 |
 
 各应用保持独立构建，不共享根级前端依赖，也不把 Wails 入口合并成一个程序。
 
@@ -32,9 +33,11 @@ wails build -clean
 
 `RemoteSend` 还包含原生 Shell 扩展和稀疏 MSIX 身份包，使用其 [Windows 构建说明](RemoteSend/README.md#构建-windows-产物)。应用构建成功不代表新版菜单已完成签名安装。
 
+`RingMods` 的 Windows amd64 构建会生成两个程序，分发时请一起复制。详见 [RingMods 使用与构建说明](RingMods/README.md)。
+
 ## 仓库边界
 
-- 每个子项目保留自己的 `go.mod`、`go.sum`、`wails.json` 和 `frontend/`。
+- 每个 Wails 应用保留自己的 `go.mod`、`go.sum`、`wails.json` 和 `frontend/`。
 - 根目录不提供第二套 Go 或 Node 依赖定义。
 - `.codestable/` 是整个单仓库唯一的项目记忆入口，按子项目范围组织架构和领域规则。
 - `build/bin`、`frontend/dist`、`node_modules`、`.codegraph` 等本地产物不纳入版本控制。

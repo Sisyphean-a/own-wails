@@ -16,6 +16,7 @@
 | `gist-sync` | GistSync 配置同步能力 | `GistSync/` 的配置集、加密快照、凭证、冲突和恢复 | [gist-sync.md](contexts/gist-sync.md) |
 | `logcat` | Android 日志查看能力 | `logcat/` 的 ADB 采集、会话、过滤、状态流和导出 | [logcat.md](contexts/logcat.md) |
 | `smart-announce` | TTS 播报生成能力 | `SmartAnnounce/` 的文本校验、Minimax 请求、音频存储、试听和导出 | [smart-announce.md](contexts/smart-announce.md) |
+| `mod-management` | 《艾尔登法环》模组管理 | `RingMods/` 的加载配置、模组组件、来源与版本判定、配置草稿和恢复 | [mod-management.md](contexts/mod-management.md) |
 
 包是实现边界；领域上下文只由语义所有权决定。各子项目之间没有默认共享的业务术语或跨包协议。
 

@@ -1,0 +1,41 @@
+# RingMods · 艾尔登法环模组管理
+
+在 Windows 上用 ME3 选择模组、修改参数、查看 Nexus Mods 更新并离线启动游戏。
+
+## 首次启动
+
+将 `RingMods.exe` 和 `GameStutterAnalyzer.exe` 放在同一目录，运行 `RingMods.exe`。应用使用以下本机路径，不会自动安装 ME3 或查找其他配置：
+
+| 用途 | 路径 |
+| --- | --- |
+| ME3 程序 | `%LOCALAPPDATA%\Programs\garyttierney\me3\bin\me3.exe` |
+| 初始加载配置 | `%LOCALAPPDATA%\garyttierney\me3\config\profiles\eldenring-4mods.me3` |
+| 管理器副本 | `%LOCALAPPDATA%\RingMods\RingMods.me3` |
+
+首次安装或切换启用状态后，管理器使用独立副本。原来的快捷方式仍用原配置。若读取失败，先核对顶部配置名和文件路径；已有副本时不再同步原配置。配置需要支持 `eldenring` 的 ME3 v1 格式和绝对路径。
+
+## 安装和启动
+
+1. 一次拖入一个 ZIP、7z、RAR、文件夹、DLL、可识别的 DCX 或 `regulation.bin`。有配套文件时请拖入整包。加密或分卷压缩包先手动解压。
+2. 在预览中按作者说明选择插件入口和资源包。不要把依赖 DLL 或互斥版本全部勾上。安装不会覆盖已有同名目录。
+3. 核对来源，打开要用的组件开关，点击「离线启动游戏」。DLL 会执行代码，只启用可信插件。离线不代表零风险，建议先备份存档。
+
+新导入的文件位于 `%LOCALAPPDATA%\RingMods\mods`。卡顿记录位于 `%LOCALAPPDATA%\RingMods\Stutter`。若提示游戏启动命令已执行但卡顿记录未启动，先检查同目录的采集程序，不要重复启动游戏。
+
+## 编辑与更新
+
+- **编辑配置**：建议先退出游戏。在详情里选择「编辑配置」，用中文设置或原文修改同一份草稿。`Ctrl+F` 搜索，`Ctrl+S` 保存。支持 UTF-8 的 INI、CFG、TOML、JSON；未映射的参数用原文编辑。若模组没有生成配置，管理器不会自行创建。
+- **恢复上一版**：点击「载入上次备份」，核对后再保存。这里修改的是模组原文件，即使从旧快捷方式启动也可能生效。
+- **检查更新**：点击「检查更新」，再按「有更新」筛选。未关联时填入艾尔登法环的 Nexus Mods 链接或数字 ID；「待填版本」需要在「编辑来源」填写已安装的文件版本。点击详情中的页面链接核对分支和兼容性，按作者说明手动更新。
+
+## 从源码构建
+
+在 Windows amd64 上准备 Go、Wails v2、Node.js 和 npm，保留同级的 `GameStutterAnalyzer/` 目录。在 `RingMods/` 下运行：
+
+```powershell
+wails build
+go test ./...
+node --test frontend/config-fields.test.js
+```
+
+先执行 Wails 构建以生成前端绑定及嵌入资源。两个程序都输出到 `build/bin/`。部分集成测试需要本机 ME3，未安装时会跳过相应测试。
