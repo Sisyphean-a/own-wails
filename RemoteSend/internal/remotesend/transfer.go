@@ -250,7 +250,7 @@ func (e *Engine) Resolve(a Answer) error {
 		return Failure("CHALLENGE_STALE", "此确认已过期，请查看当前操作状态")
 	}
 	valid := (c.Kind == "file_conflict" && (a.Decision == "skip" || a.Decision == "overwrite")) || (c.Kind == "host_trust" && (a.Decision == "accept" || a.Decision == "reject")) || (c.Kind == "secret_input" && (a.Decision == "provide" || a.Decision == "cancel"))
-	valid = valid || (c.Kind == "local_links" && (a.Decision == "follow" || a.Decision == "cancel"))
+	valid = valid || (c.Kind == "local_links" && (a.Decision == "follow" || a.Decision == "skip" || a.Decision == "cancel"))
 	if !valid {
 		return invalid("decision", "不支持此确认操作")
 	}

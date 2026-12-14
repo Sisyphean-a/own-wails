@@ -64,7 +64,7 @@ func resolveLocal(p string, follow bool, active map[string]bool) (string, []Loca
 			continue
 		}
 		if !follow {
-			return "", nil, Failure("LOCAL_LINK_DISABLED", "路径包含链接；如需上传实际内容，请开启跟随本地目录链接")
+			return "", nil, Failure("LOCAL_LINK_DISABLED", "路径包含链接，需在发送时扫描并确认实际位置")
 		}
 		h, err := windows.CreateFile(name, 0, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
 		if err != nil {

@@ -225,7 +225,7 @@ export default function App() {
   const [selected, setSelected] = useState("");
   const [serverId, setServerId] = useState("");
   const [directory, setDirectory] = useState("");
-  const [followDirectoryLinks, setFollowDirectoryLinks] = useState(false);
+  const [skipLinksChallenge, setSkipLinksChallenge] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [dirty, setDirty] = useState(false);
   const [secrets, setSecrets] = useState<Record<string, SecretChange>>({});
@@ -264,10 +264,10 @@ export default function App() {
     run: runOperation, setDismissedChallenge, setSecretInput, setCloseDialog,
   } = operations;
   const selectedFiles = useMemo(() => FileRows.from((boot?.files ?? []).map((f) =>
-    followDirectoryLinks && f.error?.code === "LOCAL_LINK_DISABLED"
+    f.error?.code === "LOCAL_LINK_DISABLED"
       ? { ...f, state: "pending", error: null }
       : f,
-  )), [boot, followDirectoryLinks]);
+  )), [boot]);
   const files = operationSnapshot?.kind === "upload" ? operationSnapshot.files : selectedFiles;
   const current = settings.servers.find((s) => s.id === selected);
   const target = settings.servers.find((s) => s.id === serverId);
@@ -409,7 +409,7 @@ export default function App() {
     await run(async () => {
       await rememberTarget(serverId, directory);
       await runOperation(() => api.start(
-        serverId, directory, boot!.files.map((f) => f.id), followDirectoryLinks,
+        serverId, directory, boot!.files.map((f) => f.id),
       ));
     });
   }
@@ -555,19 +555,6 @@ export default function App() {
                 </button>
               </div>
             </div>
-            {boot.files.some((f) => f.isDirectory || f.error?.code === "LOCAL_LINK_DISABLED") && (
-              <details className="send-options"
-                open={boot.files.some((f) => f.error?.code === "LOCAL_LINK_DISABLED") ? true : undefined}>
-                <summary>发送选项{followDirectoryLinks ? " · 已开启目录链接跟随" : ""}</summary>
-                <label className="check local-links-option">
-                  <input type="checkbox" checked={followDirectoryLinks}
-                    disabled={busy || working}
-                    onChange={(e) => setFollowDirectoryLinks(e.target.checked)} />
-                  <span>跟随本地目录链接，上传实际内容</span>
-                </label>
-                <small className="muted">仅影响下一次发送；默认不跟随。开启后扫描实际内容，连接前统一确认链接位置，不修改原链接。</small>
-              </details>
-            )}
             {settings.servers.length === 0 && (
               <div className="empty-inline">
                 <span>尚未配置服务器 · 添加后继续发送</span>
@@ -1254,6 +1241,12 @@ export default function App() {
           </dl>
           {challenge.kind === "local_links" && (
             <div className="local-link-list" aria-label="本次目录链接实际位置">
+              <label className="check">
+                <input type="checkbox" disabled={working}
+                  checked={skipLinksChallenge !== challenge.id}
+                  onChange={(e) => setSkipLinksChallenge(e.target.checked ? null : challenge.id)} />
+                <span>跟随本地目录链接，上传实际内容</span>
+              </label>
               {snapshot.localLinks.map((link) => (
                 <div className="local-link-item" key={link.path}>
                   <strong>{link.kind}{link.outsideSelection ? " · 选区外" : ""}</strong>
@@ -1292,7 +1285,10 @@ export default function App() {
             ) : challenge.kind === "local_links" ? (
               <>
                 <button autoFocus disabled={working} onClick={() => void answer("cancel")}>取消发送</button>
-                <button className="primary" disabled={working} onClick={() => void answer("follow")}>确认上传实际内容</button>
+                <button className="primary" disabled={working}
+                  onClick={() => void answer(skipLinksChallenge === challenge.id ? "skip" : "follow")}>
+                  {skipLinksChallenge === challenge.id ? "跳过链接，继续发送" : "确认上传实际内容"}
+                </button>
               </>
             ) : challenge.kind === "file_conflict" ? (
               <>

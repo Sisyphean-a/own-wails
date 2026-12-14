@@ -145,10 +145,9 @@ type Snapshot struct {
 	Error                *Fault            `json:"error"`
 }
 type StartInput struct {
-	FollowDirectoryLinks bool     `json:"followDirectoryLinks"`
-	ServerID             string   `json:"serverId"`
-	RemoteDirectory      string   `json:"remoteDirectory"`
-	FileIDs              []string `json:"fileIds"`
+	ServerID        string   `json:"serverId"`
+	RemoteDirectory string   `json:"remoteDirectory"`
+	FileIDs         []string `json:"fileIds"`
 }
 type Answer struct {
 	OperationID string `json:"operationId"`

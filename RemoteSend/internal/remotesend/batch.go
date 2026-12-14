@@ -3,7 +3,7 @@ package remotesend
 import (
 	"context"
 	"errors"
-	"sort"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,7 +15,7 @@ import (
 const (
 	reconnectLimit = 3
 	smallFileLimit = 256 * 1024
-	fileWorkers    = 4
+	fileWorkers    = 8
 )
 
 func fileSize(f File) int64 {
@@ -26,89 +26,125 @@ func fileSize(f File) int64 {
 	return size
 }
 
-// Rule: 只合并相邻小文件；目录、大文件和同名目标形成顺序边界。
+// 大文件已有分块并发，独占窗口；目录和小文件共享动态窗口。
 func uploadGroups(files []File) [][]int {
 	var groups [][]int
 	var group []int
-	flush := func() {
-		if len(group) > 0 {
-			groups = append(groups, group)
-			group = nil
-		}
-	}
 	for i, f := range files {
 		if f.State != "pending" {
 			continue
 		}
-		if f.IsDirectory || fileSize(f) > smallFileLimit {
-			flush()
+		if !f.IsDirectory && fileSize(f) > smallFileLimit {
+			if len(group) > 0 {
+				groups = append(groups, group)
+				group = nil
+			}
 			groups = append(groups, []int{i})
 			continue
 		}
-		for _, previous := range group {
-			if strings.EqualFold(files[previous].RelativePath, f.RelativePath) {
-				flush()
-				break
-			}
-		}
 		group = append(group, i)
-		if len(group) == fileWorkers {
-			flush()
-		}
 	}
-	flush()
+	if len(group) > 0 {
+		groups = append(groups, group)
+	}
 	return groups
 }
 
-// Guarantee: 同一连接出错后先停止并等待所有写入/挑战退出，再消耗一次任务级重连预算。
+// 扫描顺序保证父目录在前。只依赖本轮尚未完成的父目录和上一个同名目标。
 func (e *Engine) uploadGroup(ctx context.Context, c *connection, server Server, root string, indexes []int) ([]int, bool, error) {
+	type job struct {
+		wait int
+		next []int
+		done bool
+	}
+	jobs := make([]job, len(indexes))
+	last := make(map[string]int, len(indexes))
+	var ready []int
+	for i, index := range indexes {
+		name := strings.ToUpper(e.readFile(index).RelativePath)
+		for _, key := range []string{path.Dir(name), name} {
+			if previous, ok := last[key]; ok {
+				jobs[previous].next = append(jobs[previous].next, i)
+				jobs[i].wait++
+			}
+		}
+		last[name] = i
+		if jobs[i].wait == 0 {
+			ready = append(ready, i)
+		}
+	}
+
 	round, cancel := context.WithCancel(ctx)
 	defer cancel()
 	type result struct {
-		index int
+		job   int
 		fatal bool
 		err   error
 	}
-	results := make(chan result, len(indexes))
+	results := make(chan result, fileWorkers)
 	var disconnect sync.Once
-	for _, index := range indexes {
-		go func(index int) {
-			fatal, err := e.transferFile(round, c, server, root, index, e.readFile(index))
-			if fatal || errors.Is(err, context.Canceled) {
-				disconnect.Do(func() {
-					cancel()
-					_ = c.raw.Close()
-				})
-			}
-			results <- result{index, fatal, err}
-		}(index)
-	}
-	var retry []int
-	var lost, cancelled bool
+	var lost bool
 	var failure error
-	for range indexes {
-		result := <-results
-		lost = lost || result.fatal
-		cancelled = cancelled || errors.Is(result.err, context.Canceled)
-		if result.err != nil && !errors.Is(result.err, context.Canceled) {
-			failure = result.err
+	active := 0
+	for {
+		for active < fileWorkers && len(ready) > 0 && round.Err() == nil {
+			i := ready[0]
+			ready = ready[1:]
+			active++
+			go func(i int) {
+				index := indexes[i]
+				fatal, err := e.transferFile(round, c, server, root, index, e.readFile(index))
+				if fatal || err != nil {
+					disconnect.Do(func() {
+						cancel()
+						_ = c.raw.Close()
+					})
+				}
+				results <- result{i, fatal, err}
+			}(i)
 		}
-		if result.fatal || errors.Is(result.err, context.Canceled) {
-			current := e.readFile(result.index)
+		if active == 0 {
+			break
+		}
+		r := <-results
+		active--
+		lost = lost || r.fatal
+		if r.err != nil && !errors.Is(r.err, context.Canceled) {
+			failure = r.err
+		}
+		if r.fatal || r.err != nil {
+			index := indexes[r.job]
+			current := e.readFile(index)
 			if current.State != "success" && current.State != "skipped" {
-				e.resetInterruptedFile(result.index, current)
-				retry = append(retry, result.index)
+				e.resetInterruptedFile(index, current)
+				continue
+			}
+		}
+		jobs[r.job].done = true
+		for _, child := range jobs[r.job].next {
+			jobs[child].wait--
+			if jobs[child].wait == 0 {
+				ready = append(ready, child)
 			}
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, lost, err
 	}
-	if cancelled && !lost {
-		return nil, false, context.Canceled
+	if failure != nil {
+		return nil, lost, failure
 	}
-	sort.Ints(retry)
-	return retry, lost, failure
+	if !lost {
+		return nil, false, round.Err()
+	}
+	// 所有写入和挑战均已退出，按原顺序恢复中断项与尚未调度的项。
+	var retry []int
+	for i, job := range jobs {
+		if !job.done {
+			retry = append(retry, indexes[i])
+		}
+	}
+	return retry, true, nil
 }
 
 func (e *Engine) uploadBatch(ctx context.Context, server Server, dir string) (resultErr error) {

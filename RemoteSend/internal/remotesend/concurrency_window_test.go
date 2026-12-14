@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// Flow: 首组四个真实远端文件全部打开才交付句柄，用协议屏障证明并发，不依赖计时。
+// Flow: 不同子目录的文件填满窗口才交付句柄，用协议屏障证明并发，不依赖计时。
 type openWindowStream struct {
 	io.ReadWriteCloser
 	mu              sync.Mutex
@@ -74,11 +74,15 @@ func TestSmallFileConcurrencyUsesBoundedSingleConnection(t *testing.T) {
 	local, remote := t.TempDir(), t.TempDir()
 	var files []File
 	for i := 0; i < fileWorkers*3; i++ {
-		p := filepath.Join(local, strconv.Itoa(i)+".txt")
+		dir := filepath.Join(local, strconv.Itoa(i))
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(dir, "doc.txt")
 		if err := os.WriteFile(p, []byte("payload"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		files = append(files, MakeFile(p))
+		files = append(files, MakeFile(dir))
 	}
 	events := make(chan Snapshot, 256)
 	engine := NewEngine(store, func(s Snapshot) { events <- s })
@@ -98,7 +102,7 @@ func TestSmallFileConcurrencyUsesBoundedSingleConnection(t *testing.T) {
 		t.Fatalf("连接/打开文件无界或未释放：maximum=%d active=%d connections=%d", maximum, active, fixture.total.Load())
 	}
 	for _, f := range files {
-		got, err := os.ReadFile(filepath.Join(remote, f.Name))
+		got, err := os.ReadFile(filepath.Join(remote, f.Name, "doc.txt"))
 		if err != nil || string(got) != "payload" {
 			t.Fatal("并发文件内容错误", f.Name, err)
 		}

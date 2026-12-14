@@ -150,11 +150,24 @@ func (e *Engine) scan(ctx context.Context, roots []File) error {
 	e.change(func(s *Snapshot) { s.LocalLinks = links })
 	e.replaceFiles(files)
 	if len(links) > 0 {
-		_, err := e.ask(ctx, "local_links", "确认上传链接内容", "以下链接的实际内容将上传为普通文件和目录；请核对实际位置及“选区外”标记。授权仅用于本次任务。", map[string]string{}, nil)
+		answer, err := e.ask(ctx, "local_links", "检测到本地目录链接", "请核对实际位置及“选区外”标记。取消勾选将跳过链接及其内容，不影响其他文件。本次选择不修改原链接。", map[string]string{}, nil)
 		// Effect: 映射只在确认期间广播，避免大量链接随每个文件进度反复传给界面。
 		e.change(func(s *Snapshot) { s.LocalLinks = []LocalLink{} })
 		if err != nil {
 			return err
+		}
+		if answer.Decision == "skip" {
+			// 保留扫描时固定的普通文件，不重新扫描可能已改向的路径。
+			filtered := append([]File(nil), files...)
+			for i := range filtered {
+				f := &filtered[i]
+				if f.State == "pending" && f.source != nil && len(f.source.links) > 0 {
+					f.State = "skipped"
+					f.source = nil
+				}
+			}
+			e.change(func(s *Snapshot) { s.FollowDirectoryLinks = false })
+			e.replaceFiles(filtered)
 		}
 	}
 	return nil

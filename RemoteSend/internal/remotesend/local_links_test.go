@@ -105,6 +105,42 @@ func TestDirectoryLinksUploadContentOnlyAfterConsent(t *testing.T) {
 		})
 	}
 }
+func TestSkipDirectoryLinksSendsOnlyOrdinaryFiles(t *testing.T) {
+	_, store, server := batchFixture(t)
+	local, target, remote := t.TempDir(), t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(target, "secret"), []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(local, "ordinary"), []byte("public"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	junction(t, filepath.Join(local, "linked"), target)
+	events := make(chan Snapshot, 128)
+	engine := NewEngine(store, func(s Snapshot) { events <- s })
+	defer engine.CancelWait()
+	if _, err := engine.Start(server, filepath.ToSlash(remote), []File{MakeFile(local)}, true); err != nil {
+		t.Fatal(err)
+	}
+	prompts := 0
+	final := waitOperation(t, engine, events, func(s Snapshot) Answer {
+		if s.Challenge.Kind == "local_links" {
+			prompts++
+			return Answer{Decision: "skip"}
+		}
+		return acceptOnly(s)
+	})
+	if prompts != 1 || final.State != "completed" || final.FollowDirectoryLinks {
+		t.Fatalf("链接跳过决策未生效：%+v", final)
+	}
+	root := filepath.Join(remote, filepath.Base(local))
+	if data, err := os.ReadFile(filepath.Join(root, "ordinary")); err != nil || string(data) != "public" {
+		t.Fatal("普通文件未发送", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "linked")); !os.IsNotExist(err) {
+		t.Fatal("跳过的链接或其子项被上传", err)
+	}
+}
+
 func TestDirectoryLinkConsentCancellationHasNoNetworkEffects(t *testing.T) {
 	fixture, store, server := batchFixture(t)
 	link := filepath.Join(t.TempDir(), "skills")

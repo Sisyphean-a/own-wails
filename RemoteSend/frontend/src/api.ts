@@ -173,10 +173,9 @@ export async function start(
   serverId: string,
   remoteDirectory: string,
   fileIds: string[],
-  followDirectoryLinks: boolean,
 ) {
   return unwrap<Snapshot>(
-    go.StartTask(new models.StartInput({ serverId, remoteDirectory, fileIds, followDirectoryLinks })),
+    go.StartTask(new models.StartInput({ serverId, remoteDirectory, fileIds })),
   );
 }
 export async function snapshot(id: string) {

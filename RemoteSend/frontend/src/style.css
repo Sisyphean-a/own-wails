@@ -639,17 +639,6 @@ dialog > p {
 .details + .field {
   margin-top: 12px;
 }
-.send-options summary {
-  color: var(--secondary);
-  cursor: pointer;
-  font-size: 12px;
-}
-.send-options[open] summary {
-  margin-bottom: 10px;
-}
-.local-links-option {
-  margin-bottom: 4px;
-}
 .last-target {
   flex-basis: 100%;
   overflow-wrap: anywhere;
