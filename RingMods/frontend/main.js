@@ -1,4 +1,4 @@
-import { List, Toggle, Inspect, Install, Discard, Rename, Launch, Pick, SetNexus, CheckUpdates, CancelUpdateCheck } from './wailsjs/go/main/App'
+import { List, Toggle, Inspect, Install, UpdateDLL, Discard, Rename, Launch, Pick, SetNexus, CheckUpdates, CancelUpdateCheck } from './wailsjs/go/main/App'
 import { OnFileDrop, BrowserOpenURL } from './wailsjs/runtime/runtime'
 import { openEditor } from './editor'
 
@@ -141,7 +141,17 @@ function details(m) {
   config.disabled = !!m.Problem
   config.title = m.Problem || '查看和修改模组配置'
   heading.append(title,edit,config)
-  box.append(heading,node('p',desc),sourcePanel(m),node('h3',m.Kind==='natives'?'插件路径':'资源目录'),node('code',m.Path))
+  box.append(heading,node('p',desc))
+  for (const next of mods) {
+    const plan = next.Upgrade
+    if (!plan || (plan.OldPath!==m.Path && plan.NewPath!==m.Path)) continue
+    const update = node('button','更新插件 · '+plan.From+' → '+plan.To)
+    update.className = 'upgrade-link'
+    update.title = plan.NewPath
+    update.onclick = () => updateExisting(plan)
+    box.append(update)
+  }
+  box.append(sourcePanel(m),node('h3',m.Kind==='natives'?'插件路径':'资源目录'),node('code',m.Path))
   if (m.Source) box.append(node('h3','来源包'),node('code',m.Source))
   if (m.Problem) {
     const issue = node('p',m.Problem+'。请恢复文件后刷新，或停用此项。')
@@ -164,8 +174,8 @@ function row(m) {
   const file = node('code',m.Name)
   file.className = 'filename'
   open.append(node('strong',name),file,node('span',m.Kind==='natives'?'插件':'资源包'))
-  const version = node('span',versionLabels[m.Nexus.State])
-  version.className = m.Nexus.State
+  const version = node('span',m.Upgrade?'可替换旧版':versionLabels[m.Nexus.State])
+  version.className = m.Upgrade?'update':m.Nexus.State
   version.title = `本地 ${m.Nexus.Local || '未知'} · N 网 ${m.Nexus.Remote || '未知'}${m.Nexus.Checked?' · '+new Date(m.Nexus.Checked).toLocaleString():''}`
   open.append(version)
   if (m.Path === selected) open.setAttribute('aria-current','true')
@@ -182,6 +192,7 @@ function row(m) {
   toggle.onclick = async () => {
     if (busy) return
     select(m,open)
+    if (m.Upgrade?.Enabled) return updateExisting(m.Upgrade)
     if (m.Kind==='natives' && !m.Enabled && !(await approve(m))) return
     await run('保存配置',async()=>{
       await Toggle(m.Path,!m.Enabled)
@@ -302,7 +313,10 @@ async function run(task, action) {
   controls.forEach(c=>{c.disabled=true;c.dataset.tip=c.title;c.title=task+'中'})
   try {
     const result = await action()
-    if (Array.isArray(result)) {
+    if (result?.updated) {
+      await refresh(result.updated)
+      status('已更新到 '+result.version+' · '+(result.enabled?'已启用，下次启动生效':'仍为停用')+' · 旧版文件已保留')
+    } else if (Array.isArray(result)) {
       await refresh(result[0])
       status('已安装 '+result.length+' 个组件 · 未启用')
     } else {
@@ -342,6 +356,37 @@ async function run(task, action) {
     if (focused.isConnected) focused.focus()
   }
 }
+async function confirmUpdate(plan,token='',index=0,allowSeparate=false) {
+  const dialog = $('upgrade')
+  const name = plan.NewPath.split(/[\\/]/).pop()
+  $('upgrade-title').textContent = '更新 '+name+' · '+plan.From+' → '+plan.To
+  $('upgrade-old').textContent = plan.OldPath
+  $('upgrade-new').textContent = plan.NewPath
+  $('upgrade-state').textContent = 'N 网 #'+plan.Page+' · 替换原加载项，保留顺序和'+(plan.Enabled?'启用':'停用')+'状态。旧版文件不会删除。'
+  $('upgrade-map').hidden = !plan.MapSettings
+  $('keep-map').checked = plan.MapSettings
+  const describe = () => {
+    $('upgrade-settings').textContent = $('keep-map').checked ?
+      '用旧版 INI 替换新版设置，原有新版 INI 会备份；只补充缺少的隐藏标记文件。' :
+      '使用新版目录的文件。旧版设置、字体等不会自动复制，请按作者说明迁移。'
+  }
+  $('keep-map').onchange = describe
+  describe()
+  $('upgrade-separate').hidden = !allowSeparate
+  $('upgrade-submit').textContent = plan.Enabled?'信任并更新':'更新并保持停用'
+  dialog.returnValue = 'cancel'
+  const choice = await new Promise(resolve=>{
+    dialog.onclose = () => resolve(dialog.returnValue)
+    dialog.showModal()
+  })
+  if (choice==='separate' && allowSeparate) return Install(token,[index])
+  if (choice!=='update') return '已取消更新'
+  await UpdateDLL(token,index,plan,$('keep-map').checked)
+  return {updated:plan.NewPath,version:plan.To,enabled:plan.Enabled}
+}
+function updateExisting(plan) {
+  return run('更新插件',()=>confirmUpdate(plan))
+}
 function chooseComponents(pkg) {
   const dialog = $('preview')
   $('package').textContent = pkg.Name
@@ -359,6 +404,11 @@ function chooseComponents(pkg) {
     const type = item.Kind==='natives'?'DLL 插件':'资源包'
     row.append(check,node('span',type),node('code',path))
     if (item.Regulation) row.append(node('strong','regulation.bin'))
+    if (item.Upgrade) {
+      const note = node('strong',item.Upgrade.From+' → '+item.Upgrade.To)
+      note.className = 'upgrade-note'
+      row.append(note)
+    }
     return row
   }))
   const notes = [...(pkg.Warnings || [])]
@@ -370,13 +420,19 @@ function chooseComponents(pkg) {
     const n = selectedIndices().length
     submit.disabled = !n
     submit.title = n?'':'请至少选择一个组件'
-    submit.textContent = n?'安装 '+n+' 项':'安装所选'
+    const matching = selectedIndices().filter(i=>pkg.Items[i].Upgrade)
+    const canUpdate = n===1 && matching.length===1
+    const update = $('update-import')
+    update.hidden = !canUpdate
+    update.classList.toggle('primary',canUpdate)
+    submit.classList.toggle('primary',!canUpdate)
+    submit.textContent = matching.length?'另装为停用项':n?'安装 '+n+' 项':'安装所选'
   }
   choices.onchange()
   $('cancel-import').onclick = () => dialog.close('cancel')
   dialog.returnValue = 'cancel'
   return new Promise(resolve=>{
-    dialog.onclose = () => resolve(dialog.returnValue==='install'?selectedIndices():[])
+    dialog.onclose = () => resolve({choice:dialog.returnValue,indices:selectedIndices()})
     dialog.showModal()
   })
 }
@@ -385,8 +441,12 @@ function install(path) {
   run('安装模组',async()=>{
     const pkg = await Inspect(path)
     try {
-      const indices = await chooseComponents(pkg)
-      if (!indices.length) return '已取消安装'
+      if (pkg.Items.length===1 && pkg.Items[0].Upgrade && !pkg.Warnings?.length)
+        return await confirmUpdate(pkg.Items[0].Upgrade,pkg.Token,0,true)
+      const {indices,choice} = await chooseComponents(pkg)
+      if (choice==='update' && indices.length===1)
+        return await confirmUpdate(pkg.Items[indices[0]].Upgrade,pkg.Token,indices[0])
+      if (choice!=='install' || !indices.length) return '已取消安装'
       return await Install(pkg.Token,indices)
     } finally {
       await Discard(pkg.Token)

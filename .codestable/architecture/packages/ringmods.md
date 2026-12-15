@@ -12,6 +12,7 @@
 
 管理器数据根为 `%LOCALAPPDATA%\RingMods`。加载配置、展示元数据和插件自身设置走不同写入路径：
 
-- `unpack.go` 将输入写入受限目录；`import.go` 的 `Inspect`、`Install`、`Discard` 共享同一份暂存内容。前端只回传预览令牌与组件索引。安装将目录移至 `mods/`，保存加载配置失败则清理本次移入的目录。
+- `unpack.go` 将输入写入受限目录；`import.go` 的 `Inspect`、`Install`、`Discard` 共享同一份暂存内容。新安装按预览令牌和组件索引注册。安装将目录移至 `mods/`，保存加载配置失败则清理本次移入的目录。
+- `update.go` 的 `UpdateDLL` 接收预览中的单个组件或管理器已注册的停用新版，在锁内重新计算匹配并校验确认内容。更新前将当前清单备份到 `before-update.me3.bak`，替换旧条目的路径并移除已注册的新版重复项，沿用 ME3 其他字段。保存失败时还原本次迁移的别名和已注册新版的地图设置。
 - `app.go` 的 `library` 按组件路径合并 `names.json` 与 `nexus.json`。`nexus.go` 的 `detectedLink`、`versionState` 和 `fetchPages` 分别负责识别来源、比较版本和查询 Nexus GraphQL；网络查询按页面 ID 去重，不占用整个配置写锁等待网络。
 - `frontend/editor.js` 管理草稿；`visual.js` 与 `config-labels.js` 提供控件和参数说明，`config-fields.js` 按字符区间替换值，避免整文件重新序列化。`config.go` 从当前加载配置重新枚举可编辑文件，`SaveConfig` 复核内容摘要并在目标目录替换文件；`config-backups/` 按文件路径摘要存上一版。备份不是 ME3 配置快照。

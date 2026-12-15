@@ -99,7 +99,15 @@ form{justify-content:flex-end}
 .open .review,.open .unknown{color:var(--text)}
 #rename label,#package{display:block;margin-top:16px}
 #alias{display:block;width:100%;margin-top:6px}
-#preview{width:min(620px,94vw)}
+#upgrade,#preview{width:min(620px,94vw)}
+#upgrade h3{margin:16px 0 4px}
+#upgrade code{display:block;white-space:normal;overflow-wrap:anywhere}
+#upgrade p{margin:12px 0}
+#upgrade-map{display:flex;align-items:center;gap:8px;cursor:pointer}
+#keep-map{width:16px;height:16px;min-height:0;accent-color:var(--blue)}
+#upgrade form{flex-wrap:wrap}
+#detail .upgrade-link{width:100%;border-color:var(--blue);color:var(--text)}
+#choices .upgrade-note{color:var(--text)}
 #preview p{margin:8px 0}
 #choices,#notices{max-height:36vh;overflow:auto}
 #choices label{min-height:40px;padding:6px 8px;border-bottom:1px solid var(--line);cursor:pointer}

@@ -24,6 +24,7 @@ type App struct {
 	cancelCheck       context.CancelFunc
 }
 type Mod struct {
+	Upgrade                         *DLLUpdate
 	Nexus                           NexusInfo
 	Name, Path, Kind, Alias, Source string
 	Enabled                         bool
@@ -94,7 +95,16 @@ func (a *App) load() (profile, Library, error) {
 func (a *App) List() (Library, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.library()
+	l, err := a.library()
+	if err == nil {
+		matches := installedDLLs(l)
+		for i, m := range l.Mods {
+			if m.Source != "" && !m.Enabled && m.Kind == "natives" {
+				l.Mods[i].Upgrade = matches.match(m)
+			}
+		}
+	}
+	return l, err
 }
 
 func (a *App) library() (Library, error) {
@@ -102,13 +112,18 @@ func (a *App) library() (Library, error) {
 	if e != nil {
 		return l, e
 	}
+	_, e = a.decorate(l)
+	return l, e
+}
+
+func (a *App) decorate(l Library) (map[string]string, error) {
 	names, e := a.names()
 	if e != nil {
-		return l, e
+		return nil, e
 	}
 	links, err := a.nexusData()
 	if err != nil {
-		return l, err
+		return nil, err
 	}
 	for i, m := range l.Mods {
 		l.Mods[i].Alias = names[m.Path]
@@ -117,7 +132,7 @@ func (a *App) library() (Library, error) {
 		}
 		l.Mods[i].Nexus = links.info(l.Mods[i])
 	}
-	return l, nil
+	return names, nil
 }
 
 func (a *App) names() (map[string]string, error) {

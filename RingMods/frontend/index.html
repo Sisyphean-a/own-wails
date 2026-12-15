@@ -60,6 +60,20 @@
     <div class="actions"><button type="button" id="restore">恢复默认名</button><button value="cancel" type="button" id="cancel-name">取消</button><button class="primary" value="save">保存名称</button></div>
   </form>
 </dialog>
+<dialog id="upgrade" aria-labelledby="upgrade-title">
+  <h2 id="upgrade-title">更新插件</h2>
+  <h3>当前版本</h3><code id="upgrade-old"></code>
+  <h3>新版本</h3><code id="upgrade-new"></code>
+  <p id="upgrade-state"></p>
+  <label id="upgrade-map"><input type="checkbox" id="keep-map">沿用旧版地图设置和隐藏标记</label>
+  <p id="upgrade-settings"></p>
+  <p class="issue">DLL 会执行代码。请先退出游戏，核对来源、分支和依赖。</p>
+  <form method="dialog">
+    <button value="cancel" autofocus>取消</button>
+    <button value="separate" id="upgrade-separate">另装为停用项</button>
+    <button value="update" class="primary" id="upgrade-submit">信任并更新</button>
+  </form>
+</dialog>
 <dialog id="preview" aria-labelledby="preview-title">
   <h2 id="preview-title">选择要注册的组件</h2>
   <code id="package"></code>
@@ -68,7 +82,7 @@
   <form method="dialog">
     <div id="choices"></div>
     <div id="notices"></div>
-    <div class="actions"><button type="button" id="cancel-import" autofocus>取消</button><button class="primary" id="confirm-import" value="install">安装所选</button></div>
+    <div class="actions"><button type="button" id="cancel-import" autofocus>取消</button><button id="update-import" value="update" hidden>更新已有插件</button><button class="primary" id="confirm-import" value="install">安装所选</button></div>
   </form>
 </dialog>
 <dialog id="editor" aria-labelledby="editor-title">

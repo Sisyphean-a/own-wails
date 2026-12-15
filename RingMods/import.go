@@ -11,6 +11,7 @@ import (
 )
 
 type Candidate struct {
+	Upgrade        *DLLUpdate
 	Kind, Relative string
 	Regulation     bool
 	Resources      []string
@@ -160,7 +161,8 @@ func (a *App) Inspect(src string) (result Preview, err error) {
 	if a.pending != nil {
 		return result, errors.New("请先完成上一次安装")
 	}
-	if _, _, e := a.load(); e != nil {
+	lib, e := a.library()
+	if e != nil {
 		return result, e
 	}
 	if !filepath.IsAbs(src) {
@@ -191,7 +193,7 @@ func (a *App) Inspect(src string) (result Preview, err error) {
 	}
 	target := filepath.Join(storage, base)
 	if _, e = os.Lstat(target); e == nil {
-		return result, fmt.Errorf("%s 已存在，不会覆盖。请先给新包改名", base)
+		return result, fmt.Errorf("%s 已存在，不会覆盖。若新版已导入，请在列表中选择它，查看是否可替换旧版", base)
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return result, e
 	}
@@ -210,6 +212,14 @@ func (a *App) Inspect(src string) (result Preview, err error) {
 	items, warnings, e := identify(dir)
 	if e != nil {
 		return result, e
+	}
+	matches := installedDLLs(lib)
+	for i, item := range items {
+		if item.Kind != "natives" || len(matches[strings.ToLower(filepath.Base(item.Relative))]) == 0 {
+			continue
+		}
+		next := stagedDLL(dir, target, item)
+		items[i].Upgrade = matches.match(next)
 	}
 	result = Preview{Token: filepath.Base(dir), Name: base, Items: items, Warnings: warnings}
 	a.pending = &staged{result, dir, target}
@@ -264,17 +274,24 @@ func (a *App) Install(token string, indices []int) (paths []string, err error) {
 		p[c.Kind] = append(entries, map[string]any{"path": path, "enabled": false})
 		paths = append(paths, path)
 	}
-	if _, e = os.Lstat(s.target); e == nil {
-		return nil, errors.New("目标目录已存在，不会覆盖")
-	} else if !errors.Is(e, os.ErrNotExist) {
+	if e = a.commitPackage(s, p); e != nil {
 		return nil, e
-	}
-	if e = os.Rename(s.dir, s.target); e != nil {
-		return nil, e
-	}
-	a.pending = nil
-	if e = a.save(p); e != nil {
-		return nil, errors.Join(e, os.RemoveAll(s.target))
 	}
 	return paths, nil
+}
+
+func (a *App) commitPackage(s *staged, p profile) error {
+	if _, e := os.Lstat(s.target); e == nil {
+		return errors.New("目标目录已存在，不会覆盖")
+	} else if !errors.Is(e, os.ErrNotExist) {
+		return e
+	}
+	if e := os.Rename(s.dir, s.target); e != nil {
+		return e
+	}
+	a.pending = nil
+	if e := a.save(p); e != nil {
+		return errors.Join(e, os.RemoveAll(s.target))
+	}
+	return nil
 }
