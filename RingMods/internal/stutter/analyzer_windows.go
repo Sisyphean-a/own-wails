@@ -1,4 +1,4 @@
-package main
+package stutter
 
 import (
 	"bufio"
@@ -195,17 +195,18 @@ func (c *capture) finish() {
 	}
 }
 
-func run() error {
-	pm := flag.String("presentmon", filepath.Join(os.Getenv("ProgramFiles"), "AMD", "CNext", "CNext", "PresentMon-x64.exe"), "AMD PresentMon 路径")
-	seconds := flag.Int("seconds", 180, "自动采集秒数")
-	out := flag.String("out", "stutter-"+time.Now().Format("20060102-150405")+".json", "报告路径")
-	session := flag.Bool("session", false, "采集至游戏退出")
-	waitGame := flag.Duration("wait", 0, "等待游戏进程启动的时长")
-	source := flag.String("replay", "", "用既有 JSON 生成事件时间线")
+func Run(argv []string) error {
+	flags := flag.NewFlagSet("RingMods --stutter", flag.ExitOnError)
+	pm := flags.String("presentmon", filepath.Join(os.Getenv("ProgramFiles"), "AMD", "CNext", "CNext", "PresentMon-x64.exe"), "AMD PresentMon 路径")
+	seconds := flags.Int("seconds", 180, "自动采集秒数")
+	out := flags.String("out", "stutter-"+time.Now().Format("20060102-150405")+".json", "报告路径")
+	session := flags.Bool("session", false, "采集至游戏退出")
+	waitGame := flags.Duration("wait", 0, "等待游戏进程启动的时长")
+	source := flags.String("replay", "", "用既有 JSON 生成事件时间线")
 	var logs logPaths
-	flag.StringVar(&logs.erd, "erd-log", "", "erdGameTools.log 路径")
-	flag.StringVar(&logs.mapDir, "map-logs", "", "MapForGoblins 日志目录")
-	flag.Parse()
+	flags.StringVar(&logs.erd, "erd-log", "", "erdGameTools.log 路径")
+	flags.StringVar(&logs.mapDir, "map-logs", "", "MapForGoblins 日志目录")
+	flags.Parse(argv)
 	md := strings.TrimSuffix(*out, filepath.Ext(*out)) + ".md"
 	if *source != "" {
 		return replay(*source, logs, md)
@@ -315,11 +316,4 @@ func run() error {
 	}
 	fmt.Printf("%d 帧，最长 %.2f ms，>50ms %d 次，快照区间 %d，正常对照 %v，设备变更 %d\n", r.Count, r.MaxDisplay, len(r.Events), len(r.Windows), r.Baseline != nil, len(m.Devices))
 	return errors.Join(monitorErr, timeline(md, logs, &r, &m))
-}
-
-func main() {
-	if e := run(); e != nil {
-		fmt.Fprintln(os.Stderr, e)
-		os.Exit(1)
-	}
 }

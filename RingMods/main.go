@@ -11,12 +11,24 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
+
+	"ringmods/internal/stutter"
 )
 
 //go:embed all:frontend/dist
 var assets embed.FS
 
+const stutterMode = "--stutter"
+
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == stutterMode {
+		if err := stutter.Run(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	local := os.Getenv("LOCALAPPDATA")
 	if local == "" {
 		panic("找不到 LOCALAPPDATA")

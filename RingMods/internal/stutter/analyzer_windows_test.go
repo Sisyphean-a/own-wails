@@ -1,4 +1,4 @@
-package main
+package stutter
 
 import (
 	"golang.org/x/text/encoding/unicode"

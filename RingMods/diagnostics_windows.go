@@ -11,7 +11,7 @@ import (
 )
 
 func diagnosticArgs(mods []Mod, out string) []string {
-	args := []string{"-session", "-wait", "3m", "-out", out}
+	args := []string{stutterMode, "-session", "-wait", "3m", "-out", out}
 	for _, m := range mods {
 		if !m.Enabled || m.Kind != "natives" {
 			continue
@@ -49,7 +49,7 @@ func (a *App) recordSession(mods []Mod) error {
 		}
 	}
 	out := strings.TrimSuffix(log.Name(), ".log") + ".json"
-	cmd := exec.Command(filepath.Join(filepath.Dir(self), "GameStutterAnalyzer.exe"), diagnosticArgs(mods, out)...)
+	cmd := exec.Command(self, diagnosticArgs(mods, out)...)
 	cmd.Stdout, cmd.Stderr = log, log
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x08000000}
 	if e = cmd.Start(); e != nil {

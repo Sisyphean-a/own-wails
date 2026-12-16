@@ -1,6 +1,6 @@
 # own-wails
 
-本仓库包含八个独立的 Wails 桌面应用。每个应用拥有自己的 Go 模块、Wails 配置和前端工程。另有独立的 Windows 采集程序 `GameStutterAnalyzer/`，随 RingMods 构建。
+本仓库包含八个独立的 Wails 桌面应用。每个应用拥有自己的 Go 模块、Wails 配置和前端工程。
 
 ## 子项目
 
@@ -33,7 +33,7 @@ wails build -clean
 
 `RemoteSend` 还包含原生 Shell 扩展和稀疏 MSIX 身份包，使用其 [Windows 构建说明](RemoteSend/README.md#构建-windows-产物)。应用构建成功不代表新版菜单已完成签名安装。
 
-`RingMods` 的 Windows amd64 构建会生成两个程序，分发时请一起复制。详见 [RingMods 使用与构建说明](RingMods/README.md)。
+`RingMods.exe` 内置卡顿诊断，无需另行分发采集程序。详见 [RingMods 使用与构建说明](RingMods/README.md)。
 
 ## 仓库边界
 

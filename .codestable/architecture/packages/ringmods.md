@@ -1,12 +1,20 @@
 # RingMods · package:ringmods
 
-`RingMods/` 是 Windows 上独立的 Go/Wails 应用，以 ME3 管理《艾尔登法环》模组。业务语义见[模组管理](../../requirements/contexts/mod-management.md)，启动采集与发布契约见[卡顿诊断](../shared/game-stutter.md)。
+`RingMods/` 是 Windows 上独立的 Go/Wails 应用，以 ME3 管理《艾尔登法环》模组。业务语义见[模组管理](../../requirements/contexts/mod-management.md)。
 
 ## 边界与入口
 
 - `main.go` 装配 ME3、源配置和应用数据目录，将 `App` 绑定给 Vite + 原生 JavaScript 前端。`frontend/main.js` 负责组件列表、来源、安装预览与启停，`frontend/wailsjs/` 由 Wails 生成。
 - `app.go` 的 `load` 优先读管理器的 `RingMods.me3`，仅在文件不存在时读 `eldenring-4mods.me3`。配置要求 ME3 v1、支持 eldenring 且组件使用绝对路径；损坏的副本不能静默切回源配置。保存加载配置时先让 ME3 校验临时文件，再替换副本。
-- `App.Launch` 使用当前配置并指定 `--online=false`。变更启动时序或打包前检查 `diagnostics_windows.go` 与 `wails.json`，不要把采集进程当成加载项。
+- `App.Launch` 使用当前配置并指定 `--online=false`。卡顿采集不是游戏加载项。
+
+## 卡顿诊断
+
+- Windows amd64 只发布 `RingMods.exe`。`diagnostics_windows.go` 启动同一程序的 `--stutter` 子进程，`main.go` 在初始化 Wails 前分派给 `internal/stutter`，使采集与窗口生命周期互相独立。
+- `App.Launch` 在 ME3 启动后、等待返回前调用 `recordSession`，按本次启用的 DLL 位置传入日志来源。采集进程不依赖管理器窗口存活；启动采集失败不撤销游戏启动。
+- `internal/stutter/analyzer_windows.go` 按游戏 PID 独占采集，用进程句柄判断退出，只结束自己的 PresentMon 会话。普通权限下不能假定 PresentMon 能检测目标退出。
+- `threads_windows.go` 对齐显示时段和线程采样，按线程 ID 与创建时间对照窗口首尾。入口模块不等于执行栈，最早存活线程不一定是主线程，状态命中次数不是等待时长。模块查询失败和线程采样中断在报告中明确标注，旧报告不能补算线程证据。
+- `timeline_windows.go` 将显示时间和现有日志对齐。角色卸载、加载就绪与地图开关是观察记录，不直接推断死亡、传送或某个 Mod 导致卡顿。缺失日志不代表没有动作。
 
 ## 数据和写入路径
 
