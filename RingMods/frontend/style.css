@@ -82,6 +82,12 @@ form{justify-content:flex-end}
 .heading,.actions,#choices label{display:flex;align-items:center;gap:10px}
 .heading{justify-content:space-between}
 .actions{justify-content:flex-end;margin-top:16px}
+#detail .order{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);padding-top:10px}
+.order strong{margin-right:auto}
+#conflict-report{width:min(560px,92vw)}
+#conflict-results h3{margin-top:18px;color:#f59e0b}
+#conflict-results h3.blocking{color:var(--error)}
+#conflict-results p{margin:8px 0;color:inherit}
 #restore{margin-right:auto}
 #rename form,#preview form,#source-form{display:block}
 #source-form label,#source-form input{display:block;width:100%;margin-top:8px}

@@ -1,4 +1,4 @@
-import { List, Toggle, Inspect, Install, UpdateDLL, Discard, Rename, Launch, Pick, SetNexus, CheckUpdates, CancelUpdateCheck } from './wailsjs/go/main/App'
+import { List, Toggle, SwapAdjacent, CheckConflicts, Inspect, Install, UpdateDLL, Discard, Rename, Launch, Pick, SetNexus, CheckUpdates, CancelUpdateCheck } from './wailsjs/go/main/App'
 import { EventsOn, OnFileDrop, BrowserOpenURL } from './wailsjs/runtime/runtime'
 import { openEditor } from './editor'
 
@@ -125,6 +125,26 @@ function sourcePanel(m) {
   }
   return panel
 }
+function orderControls(m) {
+  const bar = node('div','')
+  bar.className = 'order'
+  const type = m.Kind==='natives'?'插件':'资源包'
+  const group = mods.filter(other=>other.Kind===m.Kind)
+  const filtered = filter!==0 || !!$('search').value.trim()
+  bar.append(node('strong',type+'顺序 '+m.Order+' / '+group.length))
+  for (const step of [-1,1]) {
+    const other = group[m.Order-1+step]
+    const button = node('button',step<0?'上移':'下移')
+    button.disabled = !other || filtered
+    if (other) button.title = filtered?'清除筛选后调整顺序':'与 '+label(other)[0]+' 交换位置'
+    button.onclick = () => run('调整顺序', async()=>{
+      await SwapAdjacent(...(step<0?[other.Path,m.Path]:[m.Path,other.Path]))
+      return {moved:m.Path}
+    })
+    bar.append(button)
+  }
+  return [bar,node('p',filtered?'请切换到「全部」并清空搜索后调整顺序。':'编号为同类配置顺序，含停用项。ME3 依赖与提前加载规则优先。')]
+}
 function details(m) {
   const box = $('detail')
   box.replaceChildren()
@@ -141,7 +161,7 @@ function details(m) {
   config.disabled = !!m.Problem
   config.title = m.Problem || '查看和修改模组配置'
   heading.append(title,edit,config)
-  box.append(heading,node('p',desc))
+  box.append(heading,node('p',desc),...orderControls(m))
   for (const next of mods) {
     const plan = next.Upgrade
     if (!plan || (plan.OldPath!==m.Path && plan.NewPath!==m.Path)) continue
@@ -173,7 +193,11 @@ function row(m) {
   open.title = name+' · '+m.Path
   const file = node('code',m.Name)
   file.className = 'filename'
-  open.append(node('strong',name),file,node('span',m.Kind==='natives'?'插件':'资源包'))
+  const title = node('strong',name)
+  const order = node('span',m.Order+' · ')
+  order.title = '同类配置顺序（含停用项）'
+  title.prepend(order)
+  open.append(title,file,node('span',m.Kind==='natives'?'插件':'资源包'))
   const version = node('span',m.Upgrade?'可替换旧版':versionLabels[m.Nexus.State])
   version.className = m.Upgrade?'update':m.Nexus.State
   version.title = `本地 ${m.Nexus.Local || '未知'} · N 网 ${m.Nexus.Remote || '未知'}${m.Nexus.Checked?' · '+new Date(m.Nexus.Checked).toLocaleString():''}`
@@ -313,7 +337,10 @@ async function run(task, action) {
   controls.forEach(c=>{c.disabled=true;c.dataset.tip=c.title;c.title=task+'中'})
   try {
     const result = await action()
-    if (result?.updated) {
+    if (result?.moved) {
+      await refresh(result.moved)
+      status('已保存配置顺序 · 下次启动生效')
+    } else if (result?.updated) {
       await refresh(result.updated)
       status('已更新到 '+result.version+' · '+(result.enabled?'已启用，下次启动生效':'仍为停用')+' · 旧版文件已保留')
     } else if (Array.isArray(result)) {
@@ -457,6 +484,21 @@ async function pick(folder) {
 }
 $('file').onclick = () => pick(false)
 $('folder').onclick = () => pick(true)
+$('conflicts').onclick = () => run('检查冲突', async()=>{
+  const {Blocking,Overlaps} = await CheckConflicts()
+  const results = $('conflict-results')
+  results.replaceChildren()
+  for (const [heading,items] of [['需处理 · 阻止启动',Blocking],['可能覆盖 · 不阻止启动',Overlaps]]) {
+    if (!items?.length) continue
+    const title = node('h3',heading)
+    if (items===Blocking) title.className = 'blocking'
+    results.append(title)
+    for (const item of items) results.append(node('p',item))
+  }
+  if (!results.childElementCount) results.append(node('p','未发现已知冲突。'))
+  $('conflict-report').showModal()
+  return '冲突检查完成'
+})
 $('check').onclick = () => run('检查更新',CheckUpdates)
 $('stop-check').onclick = () => CancelUpdateCheck().catch(e=>fail(String(e)))
 $('refresh').onclick = () => run('读取配置',()=> '配置已刷新')

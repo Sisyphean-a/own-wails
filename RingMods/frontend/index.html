@@ -8,6 +8,7 @@
 <body>
 <header>
   <div class="scope"><h1>艾尔登法环</h1><span>ME3</span><code id="profile">读取配置中…</code></div>
+  <button id="conflicts" title="检查已启用模组的依赖与资源重叠">检查冲突</button>
   <button id="check" title="仅向 Nexus Mods 发送关联的模组 ID">检查更新</button>
   <button id="stop-check" hidden>取消检查</button>
   <button id="refresh" title="刷新配置" aria-label="刷新配置"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 7M20 4v7h-7"/></svg></button>
@@ -41,6 +42,12 @@
 <footer><span id="count"></span><span id="status" role="status"></span></footer>
 <div id="error" role="alert" hidden><span></span><button id="dismiss" aria-label="关闭提示">×</button></div>
 <dialog role="alertdialog" aria-labelledby="question" aria-describedby="warning"><h2 id="question">启用 DLL 插件？</h2><p id="warning"></p><form method="dialog"><button value="no" autofocus>取消</button><button class="primary" value="yes">信任并启用</button></form></dialog>
+<dialog id="conflict-report" aria-labelledby="conflict-title">
+  <h2 id="conflict-title">已启用模组 · 冲突检查</h2>
+  <div id="conflict-results"></div>
+  <p>只检查清单中的依赖和同路径文件，不能判断 DLL 功能是否兼容。</p>
+  <form method="dialog"><button autofocus>关闭</button></form>
+</dialog>
 <dialog id="source-editor" aria-labelledby="source-title">
   <h2 id="source-title">设置 N 网来源</h2>
   <p id="source-name"></p>

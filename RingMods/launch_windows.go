@@ -14,14 +14,12 @@ import (
 )
 
 func (a *App) launchConfig() (Library, error) {
-	_, l, err := a.load()
+	p, l, err := a.load()
 	if err != nil {
 		return l, err
 	}
-	for _, m := range l.Mods {
-		if m.Enabled && m.Problem != "" {
-			return l, errors.New(m.Problem)
-		}
+	if issues := blockingIssues(p, l); len(issues) > 0 {
+		return l, errors.New(strings.Join(issues, "\n"))
 	}
 	pid, err := winproc.PID("eldenring.exe")
 	if err != nil {

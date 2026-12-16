@@ -10,6 +10,8 @@
 - `steam_windows.go` 只在首次检查未运行时拉起 Steam；更新重启期间不重复启动。用当前用户 `ActiveProcess` 的 PID 与运行进程匹配且 `ActiveUser` 非零作为本地登录信号，不检测网络连接或游戏授权。登录与更新由 Steam 处理，管理器不关闭客户端。
 - ME3 返回成功不代表游戏已运行。`launch:progress` 在取得游戏进程句柄后才通知前端运行中，进程退出后解除启动保护。卡顿采集不是游戏加载项。
 
+- `order.go` 的 `SwapAdjacent` 只交换同组内仍相邻的完整条目，复用 `save` 的 ME3 校验；`blockingIssues` 在启动前和手动检查时共用。DLL 依赖 ID 取文件名，资源包取显式 ID 或路径。`CheckConflicts` 才枚举资源目录，不在列表刷新和启动时递归扫描。
+
 ## 卡顿诊断
 
 - Windows amd64 只发布 `RingMods.exe`。`diagnostics_windows.go` 启动同一程序的 `--stutter` 子进程，`main.go` 在初始化 Wails 前分派给 `internal/stutter`，使采集与窗口生命周期互相独立。

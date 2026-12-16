@@ -27,6 +27,7 @@ type Mod struct {
 	Upgrade                         *DLLUpdate
 	Nexus                           NexusInfo
 	Name, Path, Kind, Alias, Source string
+	Order                           int
 	Enabled                         bool
 	Problem                         string
 }
@@ -67,7 +68,7 @@ func (a *App) load() (profile, Library, error) {
 		if !ok && p[kind] != nil {
 			return nil, l, fmt.Errorf("无法读取 %s", kind)
 		}
-		for _, raw := range entries {
+		for i, raw := range entries {
 			entry, _ := raw.(map[string]any)
 			path, _ := entry["path"].(string)
 			if !filepath.IsAbs(path) {
@@ -80,7 +81,7 @@ func (a *App) load() (profile, Library, error) {
 				}
 				enabled = true
 			}
-			m := Mod{Name: filepath.Base(path), Path: path, Kind: kind, Enabled: enabled}
+			m := Mod{Name: filepath.Base(path), Path: path, Kind: kind, Enabled: enabled, Order: i + 1}
 			info, e := os.Stat(path)
 			if e != nil {
 				m.Problem = e.Error()
@@ -238,19 +239,20 @@ func (a *App) Toggle(path string, on bool) error {
 				return errors.New(m.Problem)
 			}
 			if on {
+				key, err := exclusiveKey(m)
+				if err != nil {
+					return err
+				}
 				for _, other := range l.Mods {
-					if other.Path == path || !other.Enabled || other.Kind != m.Kind {
+					if key == "" || other.Path == path || !other.Enabled || other.Kind != m.Kind {
 						continue
 					}
-					if m.Kind == "natives" && strings.EqualFold(m.Name, other.Name) {
-						return fmt.Errorf("同名插件已启用，请先停用 %s", other.Path)
+					otherKey, err := exclusiveKey(other)
+					if err != nil {
+						return err
 					}
-					if m.Kind == "packages" {
-						_, first := os.Stat(filepath.Join(path, "regulation.bin"))
-						_, second := os.Stat(filepath.Join(other.Path, "regulation.bin"))
-						if first == nil && second == nil {
-							return fmt.Errorf("两个资源包都包含 regulation.bin，无法自动合并。请先停用 %s", other.Path)
-						}
+					if key == otherKey {
+						return fmt.Errorf("%s 重复加载，请先停用 %s", key, other.Path)
 					}
 				}
 			}
