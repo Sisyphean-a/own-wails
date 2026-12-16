@@ -20,6 +20,10 @@
 2. 在预览中按作者说明选择插件入口和资源包。不要把依赖 DLL 或互斥版本全部勾上。安装不会覆盖已有同名目录。
 3. 核对来源，打开要用的组件开关，点击「离线启动游戏」。DLL 会执行代码，只启用可信插件。离线不代表零风险，建议先备份存档。
 
+无需提前打开 Steam。点击「离线启动游戏」后，管理器会复用或启动 Steam，最多等待 3 分钟。若 Steam 要求登录或更新，请在 Steam 窗口完成，管理器会自动继续。提示未找到 Steam 时，请先安装并登录，或手动打开已有客户端后重试。
+
+「离线」指 ME3 以离线方式启动游戏，不代表可以跳过 Steam。按钮显示「游戏运行中」后，请勿重复启动。退出游戏不会自动关闭 Steam。
+
 新导入的文件位于 `%LOCALAPPDATA%\RingMods\mods`。卡顿记录位于 `%LOCALAPPDATA%\RingMods\Stutter`。若提示游戏启动命令已执行但卡顿记录未启动，请检查该目录的 `.log` 文件，不要重复启动游戏。
 
 启动游戏后，`RingMods.exe` 会以 `--stutter` 模式在后台独立采集，关闭管理器窗口不会中断记录。采集仍需本机 AMD PresentMon。要从已有报告重新生成时间线，在程序目录运行 `.\RingMods.exe --stutter -replay .\session.json -out .\replay.json`（将 `session.json` 换成实际报告路径，输出为 `replay.md`）。

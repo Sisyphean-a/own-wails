@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +18,7 @@ import (
 type App struct {
 	ctx               context.Context
 	mu                sync.Mutex
+	launchMu          sync.Mutex
 	home, source, exe string
 	pending           *staged
 	cancelCheck       context.CancelFunc
@@ -264,32 +264,4 @@ func (a *App) Toggle(path string, on bool) error {
 		}
 	}
 	return errors.New("条目已改变，请刷新")
-}
-func (a *App) Launch() error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	_, l, e := a.load()
-	if e != nil {
-		return e
-	}
-	for _, m := range l.Mods {
-		if m.Enabled && m.Problem != "" {
-			return errors.New(m.Problem)
-		}
-	}
-	cmd := a.command("launch", "-g", "eldenring", "-p", l.Profile, "--online=false")
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
-	if e = cmd.Start(); e != nil {
-		return fmt.Errorf("ME3 启动失败：%w", e)
-	}
-	// ME3 可能一直等到游戏退出才返回，采集器必须先独立启动。
-	diagErr := a.recordSession(l.Mods)
-	if e = cmd.Wait(); e != nil {
-		return fmt.Errorf("ME3 启动失败：%w %s", e, strings.TrimSpace(out.String()))
-	}
-	if diagErr != nil {
-		return fmt.Errorf("已执行 ME3 启动，但卡顿记录未启动：%w", diagErr)
-	}
-	return nil
 }

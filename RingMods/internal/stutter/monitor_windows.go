@@ -3,12 +3,12 @@ package stutter
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"ringmods/internal/winproc"
 )
 
 var (
@@ -39,29 +39,11 @@ func now() float64 {
 var noGame = errors.New("未找到 eldenring.exe")
 
 func findGame() (uint32, error) {
-	h, e := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
-	if e != nil {
-		return 0, e
-	}
-	defer windows.CloseHandle(h)
-	var p windows.ProcessEntry32
-	p.Size = uint32(unsafe.Sizeof(p))
-	var pid uint32
-	for e = windows.Process32First(h, &p); e == nil; e = windows.Process32Next(h, &p) {
-		if strings.EqualFold(windows.UTF16ToString(p.ExeFile[:]), "eldenring.exe") {
-			if pid != 0 {
-				return 0, fmt.Errorf("有多个 eldenring.exe")
-			}
-			pid = p.ProcessID
-		}
-	}
-	if e != windows.ERROR_NO_MORE_FILES {
-		return 0, e
-	}
-	if pid == 0 {
+	pid, err := winproc.PID("eldenring.exe")
+	if err == nil && pid == 0 {
 		return 0, noGame
 	}
-	return pid, nil
+	return pid, err
 }
 
 type focus struct {

@@ -1,5 +1,5 @@
 import { List, Toggle, Inspect, Install, UpdateDLL, Discard, Rename, Launch, Pick, SetNexus, CheckUpdates, CancelUpdateCheck } from './wailsjs/go/main/App'
-import { OnFileDrop, BrowserOpenURL } from './wailsjs/runtime/runtime'
+import { EventsOn, OnFileDrop, BrowserOpenURL } from './wailsjs/runtime/runtime'
 import { openEditor } from './editor'
 
 const $ = id => document.getElementById(id)
@@ -349,10 +349,8 @@ async function run(task, action) {
     $('mask').hidden = true
     $('pager').inert = false
     controls.forEach(c=>{c.disabled=false;c.title=c.dataset.tip})
-    const blocked = mods.some(m=>m.Enabled&&m.Problem)
-    $('launch').disabled = !ready || blocked
-    $('launch').title = !ready?'请先刷新配置':blocked?'请修复或停用异常模组':'使用当前配置离线启动'
     busy = false
+    updateLaunch()
     if (focused.isConnected) focused.focus()
   }
 }
@@ -462,10 +460,46 @@ $('folder').onclick = () => pick(true)
 $('check').onclick = () => run('检查更新',CheckUpdates)
 $('stop-check').onclick = () => CancelUpdateCheck().catch(e=>fail(String(e)))
 $('refresh').onclick = () => run('读取配置',()=> '配置已刷新')
-$('launch').onclick = () => run('启动游戏',async()=>{
-  await Launch()
-  return 'ME3 启动命令已执行，诊断已请求。退出游戏后查看 %LOCALAPPDATA%\\RingMods\\Stutter'
-})
+let launching = false
+function updateLaunch() {
+  const blocked = mods.some(m=>m.Enabled&&m.Problem)
+  $('launch').disabled = busy || launching || !ready || blocked
+  if (!launching) {
+    $('launch-label').textContent = '离线启动游戏'
+    $('launch').title = !ready?'请先刷新配置':blocked?'请修复或停用异常模组':'使用当前配置离线启动'
+  }
+}
+function launchProgress(message) {
+  $('launch-label').textContent = message
+  const hint = message==='等待 Steam 就绪…' ? '等待 Steam 就绪，请在 Steam 窗口完成登录或更新。' : message
+  $('launch').title = hint
+  status(hint)
+}
+$('launch').onclick = async () => {
+  if (busy || launching) return
+  launching = true
+  $('error').hidden = true
+  updateLaunch()
+  launchProgress('正在检查配置…')
+  const off = EventsOn('launch:progress', launchProgress)
+  try {
+    await Launch()
+    status('游戏已退出，卡顿记录目录：%LOCALAPPDATA%\\RingMods\\Stutter')
+  } catch (e) {
+    const [message,...detail] = String(e).split('\n')
+    status(message)
+    fail(message)
+    if (detail.length) {
+      const more = node('details','')
+      more.append(node('summary','查看详细信息'),node('div',detail.join('\n')))
+      $('error').firstElementChild.append(more)
+    }
+  } finally {
+    off()
+    launching = false
+    updateLaunch()
+  }
+}
 OnFileDrop((x,y,paths)=>{
   if (busy || document.querySelector('dialog[open]')) return fail('操作尚未完成，请稍后重新拖入。')
   if (paths.length!==1) return fail('请一次拖入一个模组。')
