@@ -7,8 +7,8 @@
 - `main.go` 装配 ME3、源配置和应用数据目录，将 `App` 绑定给 Vite + 原生 JavaScript 前端。`frontend/main.js` 负责组件列表、来源、安装预览与启停，`frontend/wailsjs/` 由 Wails 生成。
 - `app.go` 的 `load` 优先读管理器的 `RingMods.me3`，仅在文件不存在时读 `eldenring-4mods.me3`。配置要求 ME3 v1、支持 eldenring 且组件使用绝对路径；损坏的副本不能静默切回源配置。保存加载配置时先让 ME3 校验临时文件，再替换副本。
 - `launch_windows.go` 的 `App.Launch` 串行保护启动请求，等待 Steam 时释放配置锁，调用 ME3 前复核当前模组及游戏进程。ME3 仍指定 `--online=false`，不等同于跳过 Steam。
-- `steam_windows.go` 只在首次检查未运行时拉起 Steam；更新重启期间不重复启动。用当前用户 `ActiveProcess` 的 PID 与运行进程匹配且 `ActiveUser` 非零作为本地登录信号，不检测网络连接或游戏授权。登录与更新由 Steam 处理，管理器不关闭客户端。
-- ME3 返回成功不代表游戏已运行。`launch:progress` 在取得游戏进程句柄后才通知前端运行中，进程退出后解除启动保护。卡顿采集不是游戏加载项。
+- `steam_windows.go` 只在首次检查未运行时拉起 Steam；更新重启期间不重复启动。当前用户 `ActiveProcess` 的 PID 与运行进程匹配且 `ActiveUser` 非零只表示本地登录；若 `logs/steamui_login.txt` 最新的 `SetLoginState` 为 `WaitingForLibraryReady`，继续等待。该日志只用于识别加载中，不要求出现成功记录，不检测网络连接或游戏授权。登录与更新由 Steam 处理，管理器不关闭客户端。
+- ME3 返回成功不代表游戏已运行。`me3LaunchError` 识别启动器输出的 `Steam is required to run this game`，即使外层命令退出码为零也立即报错。`launch:progress` 在取得游戏进程句柄后才通知前端运行中，进程退出后解除启动保护。卡顿采集不是游戏加载项。
 
 - `order.go` 的 `SwapAdjacent` 只交换同组内仍相邻的完整条目，复用 `save` 的 ME3 校验；`blockingIssues` 在启动前和手动检查时共用。DLL 依赖 ID 取文件名，资源包取显式 ID 或路径。`CheckConflicts` 才枚举资源目录，不在列表刷新和启动时递归扫描。
 

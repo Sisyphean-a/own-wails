@@ -35,6 +35,28 @@ func TestSteamStartup(t *testing.T) {
 	}
 }
 
+func TestSteamLibraryLoading(t *testing.T) {
+	const ready = "[ WaitingForLibraryReady ] SetLoginState: Success - OK\r\n"
+	const loading = "[ WaitingForServerResponse ] SetLoginState: WaitingForLibraryReady - OK\r\n" +
+		"[ WaitingForLibraryReady ] Received post-logon callback: A=1\r\n"
+	if !steamLibraryLoading([]byte(ready + loading)) {
+		t.Fatal("上次登录成功不能放行本次仍在加载的游戏库")
+	}
+	if steamLibraryLoading([]byte(loading + ready)) {
+		t.Fatal("本次加载完成后应允许启动")
+	}
+}
+
+func TestME3SteamRejection(t *testing.T) {
+	const rejection = "ERROR run:require_steam: me3_launcher::steam: error=Steam is required to run this game"
+	if err := me3LaunchError(nil, []byte(rejection)); err == nil {
+		t.Fatal("ME3 命令退出码为零时也必须报告启动器的 Steam 错误")
+	}
+	if err := me3LaunchError(nil, []byte("INFO run: me3_launcher: Starting game")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSteamFailureStopsLaunch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)

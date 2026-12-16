@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -51,7 +52,25 @@ func steamStatus() (steamState, error) {
 	if err != nil || user == 0 {
 		return steamStarting, err
 	}
+	// ActiveUser 在游戏库加载完成前就可能非零。只把客户端明确报告的加载状态作为阻塞信号。
+	path, err := steamPath()
+	if err != nil {
+		return steamStarting, err
+	}
+	log, err := os.ReadFile(filepath.Join(filepath.Dir(path), "logs", "steamui_login.txt"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return steamStarting, err
+	}
+	if steamLibraryLoading(log) {
+		return steamStarting, nil
+	}
 	return steamReady, nil
+}
+
+func steamLibraryLoading(log []byte) bool {
+	const marker = "] SetLoginState: "
+	i := bytes.LastIndex(log, []byte(marker))
+	return i >= 0 && bytes.HasPrefix(log[i+len(marker):], []byte("WaitingForLibraryReady"))
 }
 
 func steamPath() (string, error) {

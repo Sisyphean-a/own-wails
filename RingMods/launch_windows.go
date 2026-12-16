@@ -70,16 +70,24 @@ func (a *App) Launch() error {
 	done := make(chan error, 1)
 	go func() {
 		err := cmd.Wait()
-		if err != nil {
-			err = fmt.Errorf("ME3 未能正常运行，请检查 Steam 登录、游戏安装和模组配置。\n%w %s", err, strings.TrimSpace(out.String()))
-		}
-		done <- err
+		done <- me3LaunchError(err, out.Bytes())
 	}()
 	if err := watchGame(a.ctx, done, progress); err != nil {
 		return err
 	}
 	if diagErr != nil {
 		return fmt.Errorf("游戏已启动，但卡顿记录未启动。\n%w", diagErr)
+	}
+	return nil
+}
+
+func me3LaunchError(err error, out []byte) error {
+	if err != nil {
+		return fmt.Errorf("ME3 未能正常运行，请检查 Steam 登录、游戏安装和模组配置。\n%w %s", err, bytes.TrimSpace(out))
+	}
+	// ME3 0.13 的外层命令可能在启动器初始化 Steam 失败后仍以 0 退出。
+	if bytes.Contains(out, []byte("Steam is required to run this game")) {
+		return fmt.Errorf("ME3 无法连接 Steam，请确认已登录且游戏库加载完成后重试。\n%s", bytes.TrimSpace(out))
 	}
 	return nil
 }
