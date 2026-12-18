@@ -1,6 +1,7 @@
 import { List, Toggle, SwapAdjacent, CheckConflicts, Inspect, Install, UpdateDLL, Discard, Rename, Launch, Pick, SetNexus, CheckUpdates, CancelUpdateCheck } from './wailsjs/go/main/App'
 import { EventsOn, OnFileDrop, BrowserOpenURL } from './wailsjs/runtime/runtime'
 import { openEditor } from './editor'
+import { initToolsDialog } from './tools'
 
 const $ = id => document.getElementById(id)
 const known = {
@@ -547,4 +548,5 @@ OnFileDrop((x,y,paths)=>{
   if (paths.length!==1) return fail('请一次拖入一个模组。')
   install(paths[0])
 },false)
+initToolsDialog()
 run('读取配置',()=> '配置已读取')

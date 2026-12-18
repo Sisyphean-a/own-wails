@@ -54,11 +54,18 @@ func main() {
 			})
 		},
 		OnBeforeClose: func(ctx context.Context) bool {
-			if !dirty.Load() {
-				return false
+			if dirty.Load() {
+				answer, e := runtime.MessageDialog(ctx, runtime.MessageDialogOptions{Type: runtime.QuestionDialog, Title: "退出模组管理", Message: "配置尚未保存，放弃修改并退出？", Buttons: []string{"Yes", "No"}, DefaultButton: "No", CancelButton: "No"})
+				if e != nil || answer != "Yes" {
+					return true
+				}
 			}
-			answer, e := runtime.MessageDialog(ctx, runtime.MessageDialogOptions{Type: runtime.QuestionDialog, Title: "退出模组管理", Message: "配置尚未保存，放弃修改并退出？", Buttons: []string{"Yes", "No"}, DefaultButton: "No", CancelButton: "No"})
-			return e != nil || answer != "Yes"
+			// 确认退出后一直持锁到进程结束，避免在窗口销毁前又开始恢复。
+			if !app.restoreMu.TryLock() {
+				_, _ = runtime.MessageDialog(ctx, runtime.MessageDialogOptions{Type: runtime.WarningDialog, Title: "正在恢复存档", Message: "请等存档恢复完成后再退出。"})
+				return true
+			}
+			return false
 		},
 		OnShutdown: func(context.Context) {
 			app.mu.Lock()

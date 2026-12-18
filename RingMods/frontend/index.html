@@ -11,6 +11,7 @@
   <button id="conflicts" title="检查已启用模组的依赖与资源重叠">检查冲突</button>
   <button id="check" title="仅向 Nexus Mods 发送关联的模组 ID">检查更新</button>
   <button id="stop-check" hidden>取消检查</button>
+  <button id="tools-button" title="物品获取与存档管理">工具</button>
   <button id="refresh" title="刷新配置" aria-label="刷新配置"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 7M20 4v7h-7"/></svg></button>
   <button id="launch" class="primary" disabled title="正在读取配置"><svg viewBox="0 0 24 24"><path d="M6 4v16l13-8Z"/></svg><span id="launch-label">离线启动游戏</span></button>
 </header>
@@ -123,6 +124,142 @@
   <h2 id="discard-title">放弃未保存的修改？</h2>
   <p>当前编辑内容将丢失，磁盘文件不会改变。</p>
   <form method="dialog"><button value="no" autofocus>继续编辑</button><button value="yes">放弃修改</button></form>
+</dialog>
+<dialog id="tools-dialog" class="tools-dialog" aria-labelledby="tools-title">
+  <div class="tools-header">
+    <div>
+      <h2 id="tools-title">物品与存档</h2>
+      <p>离线单人使用 · 操作前请先备份存档</p>
+    </div>
+    <button id="close-tools" class="icon-button" type="button" aria-label="关闭工具窗口" title="关闭">×</button>
+  </div>
+  <div class="tools-tabs" role="tablist" aria-label="工具分类">
+    <button id="tab-items" type="button" role="tab" aria-selected="true" aria-controls="panel-items" tabindex="0">物品获取</button>
+    <button id="tab-saves" type="button" role="tab" aria-selected="false" aria-controls="panel-saves" tabindex="-1">存档管理</button>
+  </div>
+  <div class="tools-body">
+    <section id="panel-items" class="tool-panel" role="tabpanel" aria-labelledby="tab-items">
+      <p class="tool-warning">需先在当前加载配置中启用新版 <code>ringmods_items.dll</code>，再从本管理器「离线启动游戏」。仅在已备份存档、稳定单人场景使用；操作期间不要联机、加载、传送或切换角色。任务或关键物品可能影响任务进度；物品溢出时请检查木箱；接口返回只表示请求已调用，不代表到账，结果不明时先核对、不要重试。修改过的存档请勿用于官方联机。</p>
+      <div id="item-result" class="tool-result-area" role="status" aria-live="polite" hidden></div>
+      <div class="items-layout">
+        <div class="catalog-pane">
+          <div class="catalog-tools">
+            <input type="search" id="item-search" placeholder="搜索中文名称或数字 ID" aria-label="搜索物品中文名称或数字 ID">
+            <div id="item-categories" class="item-categories" role="group" aria-label="按物品类别筛选"></div>
+          </div>
+          <div class="item-list-head" aria-hidden="true"><span>物品名称</span><span>类别</span><span>ID</span></div>
+          <div id="item-list" class="item-list" aria-label="物品列表"></div>
+          <div class="item-pager">
+            <span id="item-summary"></span>
+            <button id="item-prev" type="button">上一页</button>
+            <span id="item-page"></span>
+            <button id="item-next" type="button">下一页</button>
+          </div>
+        </div>
+        <div class="claim-pane">
+          <section class="composer" aria-labelledby="composer-title">
+            <div class="pane-head">
+              <h3 id="composer-title">领取设置</h3>
+              <span id="composer-kind" class="kind-badge" hidden></span>
+            </div>
+            <div id="composer-empty" class="empty-hint">从左侧列表选择物品，设置数量或强化等级后加入清单或单独领取。</div>
+            <div id="composer-body" hidden>
+              <strong id="composer-name"></strong>
+              <p class="item-meta"><code id="composer-id"></code></p>
+              <div class="composer-fields">
+                <label>数量
+                  <input id="item-quantity" type="number" min="1" max="999" step="1" inputmode="numeric" value="1" aria-describedby="qty-note">
+                  <span id="qty-note" class="field-note">1–999</span>
+                </label>
+                <label>强化等级
+                  <select id="item-level" aria-describedby="level-note"></select>
+                  <span id="level-note" class="field-note">仅武器，0–25</span>
+                </label>
+              </div>
+              <p id="composer-error" class="issue" role="alert" hidden></p>
+              <div class="composer-actions">
+                <button id="add-item" type="button">加入清单</button>
+                <button id="give-selected" type="button" class="primary" disabled>单独领取</button>
+              </div>
+            </div>
+          </section>
+          <section class="queue" aria-labelledby="queue-title">
+            <div class="pane-head queue-head">
+              <h3 id="queue-title">领取清单 <span id="queue-count">0</span></h3>
+              <button id="clear-queue" type="button" disabled>清空</button>
+            </div>
+            <div id="queue-list" class="queue-list"></div>
+            <div class="queue-foot">
+              <p>按清单顺序发送；失败后已调用项会移除，不自动重试。</p>
+              <button id="give-queue" type="button" class="primary" disabled>批量领取</button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </section>
+    <section id="panel-saves" class="tool-panel" role="tabpanel" aria-labelledby="tab-saves" hidden>
+      <p class="tool-warning">恢复存档会完整替换当前存档目录，保留当前根目录的 GraphicsConfig.xml，当前目录中的额外文件会被移除；恢复前会先自动创建并保留当前存档的安全备份。恢复前必须完全退出游戏。自动备份默认关闭，开启后仍建议在退出游戏后手动备份。恢复失败或结果不明时不要重复恢复。</p>
+      <div class="saves-layout">
+        <div class="card">
+          <h3>手动备份存档</h3>
+          <label for="backup-note">备份备注</label>
+          <input id="backup-note" type="text" placeholder="可选，例如：打 Boss 前" autocomplete="off">
+          <button id="backup-saves" type="button" class="primary">备份当前存档</button>
+          <p class="tool-note">备份完整存档目录，不修改原存档；建议先退出游戏。</p>
+          <p id="backup-result" class="tool-result" role="status" hidden></p>
+        </div>
+        <div class="card">
+          <div class="auto-head">
+            <div>
+              <h3>自动备份</h3>
+              <p id="auto-backup-state" class="tool-note">默认关闭</p>
+            </div>
+            <button id="auto-backup" type="button" role="switch" aria-checked="false" aria-label="自动备份" disabled>关闭</button>
+          </div>
+          <p class="tool-note">开启后，每次从管理器启动游戏前都会备份。若备份失败，本次启动会取消。</p>
+          <p id="auto-backup-result" class="tool-result" role="status" hidden></p>
+        </div>
+      </div>
+      <div class="backups-head">
+        <div>
+          <h3 id="backups-title">备份记录</h3>
+          <code id="backup-directory"></code>
+        </div>
+        <button id="refresh-backups" type="button">刷新列表</button>
+      </div>
+      <p id="backups-error" class="issue" role="alert" hidden></p>
+      <p id="restore-result" class="tool-result" role="status" hidden></p>
+      <div id="backup-list" class="backup-list"></div>
+    </section>
+  </div>
+  <div class="tools-footer">
+    <span id="tools-status" role="status" aria-live="polite"></span>
+    <button id="dismiss-tools" type="button">关闭</button>
+  </div>
+</dialog>
+<dialog id="confirm-items" class="confirm-dialog" role="alertdialog" aria-labelledby="confirm-items-title" aria-describedby="confirm-items-warning">
+  <h2 id="confirm-items-title">确认领取物品？</h2>
+  <div id="confirm-items-summary" class="confirm-summary"></div>
+  <div class="confirm-risks">
+    <p id="confirm-items-warning"><strong>确认风险：</strong>已先备份存档，游戏为离线单人，当前处于稳定场景且未联机、未加载、未传送、未切换角色；已启用新版 <code>ringmods_items.dll</code> 并从本管理器启动游戏。</p>
+    <p>任务或关键物品可能影响任务进度，溢出物品请检查木箱。已调用不代表到账，结果不明时请先在游戏内核对，不要重试。</p>
+  </div>
+  <form method="dialog">
+    <button value="no" autofocus>取消</button>
+    <button id="confirm-items-yes" class="primary" value="yes">确认领取</button>
+  </form>
+</dialog>
+<dialog id="confirm-restore" class="confirm-dialog" role="alertdialog" aria-labelledby="confirm-restore-title" aria-describedby="confirm-restore-warning">
+  <h2 id="confirm-restore-title">确认恢复存档？</h2>
+  <div id="confirm-restore-target" class="confirm-summary"></div>
+  <div class="confirm-risks danger">
+    <p id="confirm-restore-warning"><strong>这会完整替换当前存档目录。</strong>将保留当前根目录的 GraphicsConfig.xml，当前目录中的额外文件会被移除。恢复前必须完全退出游戏；确认后将先自动创建并保留当前存档的安全备份，再替换整个存档目录。</p>
+    <p>恢复失败或结果不明时不要重复恢复；请先检查游戏进程与存档目录。</p>
+  </div>
+  <form method="dialog">
+    <button value="no" autofocus>取消</button>
+    <button id="confirm-restore-yes" class="danger-primary" value="yes">确认恢复</button>
+  </form>
 </dialog>
 <script type="module" src="/main.js"></script>
 </body></html>

@@ -19,6 +19,8 @@ type App struct {
 	ctx               context.Context
 	mu                sync.Mutex
 	launchMu          sync.Mutex
+	restoreMu         sync.Mutex
+	items             itemSession
 	home, source, exe string
 	pending           *staged
 	cancelCheck       context.CancelFunc

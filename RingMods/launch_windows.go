@@ -57,7 +57,12 @@ func (a *App) Launch() error {
 		a.mu.Unlock()
 		return err
 	}
+	if err = a.autoBackupBeforeLaunch(); err != nil {
+		a.mu.Unlock()
+		return err
+	}
 	cmd := a.command("launch", "-g", "eldenring", "-p", l.Profile, "--online=false")
+	a.items.prepare(cmd, l.Mods)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err = cmd.Start()

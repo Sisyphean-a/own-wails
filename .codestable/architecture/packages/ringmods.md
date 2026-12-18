@@ -12,9 +12,19 @@
 
 - `order.go` 的 `SwapAdjacent` 只交换同组内仍相邻的完整条目，复用 `save` 的 ME3 校验；`blockingIssues` 在启动前和手动检查时共用。DLL 依赖 ID 取文件名，资源包取显式 ID 或路径。`CheckConflicts` 才枚举资源目录，不在列表刷新和启动时递归扫描。
 
+## 存档管理
+
+`saves.go` 将所有账号的存档目录作为同一份 ZIP 快照，手动和启动前备份都要求非空存档；自动备份默认关闭，开启后失败会阻止启动。恢复不是单角色合并：`saves_restore.go` 与启动、退出互斥，要求游戏退出，先校验并暂存内容、保留当前画面配置，再安全备份并切换目录。切换失败尝试回滚，回滚失败保留原目录供恢复。
+
+## 离线物品请求
+
+- `catalog.go` 嵌入 `items/catalog.tsv`，以类别和 ID 共同标识物品。表中含游戏参数不一定支持的条目，不能以搜到物品代替当前游戏参数检查。
+- `items_windows.go` 将领取请求限定到当前管理器离线启动的游戏。管理器与 `ringmods_items.dll` 使用独立的 V2 会话和共享映射，不兼容固定物品版，避免误发物品。整批输入先校验，再逐项请求，首次失败即停止；回执只计已调用条目，不等于验证到账，超时不自动重发。
+- `items/src/lib.rs` 在游戏任务内检查在线模式、多人会话、传送或新周目请求、本地角色、物品管理器及物品和强化参数。不要把 `GameMan.simple_loading_screen` 用作加载中的信号：它只控制加载画面样式，在角色正常活动时也可能为真。
+
 ## 卡顿诊断
 
-- Windows amd64 只发布 `RingMods.exe`。`diagnostics_windows.go` 启动同一程序的 `--stutter` 子进程，`main.go` 在初始化 Wails 前分派给 `internal/stutter`，使采集与窗口生命周期互相独立。
+- Windows amd64 卡顿采集不需要独立程序，物品 DLL 是可选组件。`diagnostics_windows.go` 启动同一程序的 `--stutter` 子进程，`main.go` 在初始化 Wails 前分派给 `internal/stutter`，使采集与窗口生命周期互相独立。
 - `App.Launch` 在 ME3 启动后、等待返回前调用 `recordSession`，按本次启用的 DLL 位置传入日志来源。采集进程不依赖管理器窗口存活；启动采集失败不撤销游戏启动。
 - `internal/stutter/analyzer_windows.go` 按游戏 PID 独占采集，用进程句柄判断退出，只结束自己的 PresentMon 会话。普通权限下不能假定 PresentMon 能检测目标退出。
 - `threads_windows.go` 对齐显示时段和线程采样，按线程 ID 与创建时间对照窗口首尾。入口模块不等于执行栈，最早存活线程不一定是主线程，状态命中次数不是等待时长。模块查询失败和线程采样中断在报告中明确标注，旧报告不能补算线程证据。

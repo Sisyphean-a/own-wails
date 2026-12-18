@@ -1,0 +1,14 @@
+[package]
+name = "ringmods_items"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+eldenring = { git = "https://github.com/vswarte/fromsoftware-rs", rev = "8f76807d4bb5df9e71cedf35592a12cb11c7888c" }
+fromsoftware-shared = { git = "https://github.com/vswarte/fromsoftware-rs", rev = "8f76807d4bb5df9e71cedf35592a12cb11c7888c" }
+pelite = "0.10"
+windows-sys = { version = "0.61", features = ["Win32_System_Memory", "Win32_Security", "Win32_System_SystemInformation"] }
