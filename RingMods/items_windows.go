@@ -2,8 +2,10 @@ package main
 
 import (
 	"crypto/rand"
+	_ "embed"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -21,19 +23,36 @@ type itemSession struct {
 	key string
 }
 
-func (s *itemSession) prepare(cmd *exec.Cmd, mods []Mod) {
+//go:embed items/target/release/ringmods_items.dll
+var itemDLL []byte
+
+func (a *App) prepareItems(cmd *exec.Cmd, mods []Mod, enabled bool) error {
+	s := &a.items
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.key = ""
 	for _, m := range mods {
 		if m.Enabled && m.Kind == "natives" && strings.EqualFold(filepath.Base(m.Path), "ringmods_items.dll") {
-			var key [16]byte
-			rand.Read(key[:])
-			s.key = fmt.Sprintf("%x", key)
-			break
+			return errors.New("物品功能已内置，请先停用模组列表中的 ringmods_items.dll，再离线启动游戏。")
 		}
 	}
+	if enabled {
+		name := filepath.Join("builtin", "ringmods_items.dll")
+		path := filepath.Join(a.home, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			return fmt.Errorf("无法创建内置组件目录：%w", err)
+		}
+		// 每次从程序内原子替换，不复用磁盘上可能过期的组件。
+		if err := a.writeConfig(name, itemDLL, false); err != nil {
+			return fmt.Errorf("无法写入内置物品组件：%w", err)
+		}
+		cmd.Args = append(cmd.Args, "--native", path)
+		var key [16]byte
+		rand.Read(key[:])
+		s.key = fmt.Sprintf("%x", key)
+	}
 	cmd.Env = append(cmd.Environ(), "RINGMODS_ITEMS_V2="+s.key)
+	return nil
 }
 
 var openMapping = windows.NewLazySystemDLL("kernel32.dll").NewProc("OpenFileMappingW")
@@ -68,7 +87,7 @@ func (a *App) GiveItems(items []ItemRequest) (result ItemResult, err error) {
 		}
 	}
 	if s.key == "" {
-		return result, errors.New("请导入并启用新版 ringmods_items.dll，再从当前管理器离线启动游戏。")
+		return result, errors.New("请在「工具 → 物品获取」开启内置物品功能，再从当前管理器离线启动游戏。")
 	}
 	name, err := windows.UTF16PtrFromString(itemMappingPrefix + s.key)
 	if err != nil {
@@ -76,7 +95,7 @@ func (a *App) GiveItems(items []ItemRequest) (result ItemResult, err error) {
 	}
 	h, _, err := openMapping.Call(windows.FILE_MAP_WRITE, 0, uintptr(unsafe.Pointer(name)))
 	if h == 0 {
-		return result, fmt.Errorf("未连接到本次游戏的新版物品插件，请确认已替换旧 DLL，且启动后未重启管理器：%w", err)
+		return result, fmt.Errorf("未连接到内置物品组件，请确认游戏已加载且启动后未重启管理器：%w", err)
 	}
 	defer windows.CloseHandle(windows.Handle(h))
 	slot, err := mapItemSlot(windows.Handle(h))

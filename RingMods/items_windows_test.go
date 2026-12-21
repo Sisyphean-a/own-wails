@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +39,22 @@ func TestCatalogRequests(t *testing.T) {
 	}
 }
 
+func TestBuiltinItemsLaunch(t *testing.T) {
+	a := &App{home: t.TempDir()}
+	a.items.key = "old"
+	cmd := exec.Command("me3.exe")
+	if err := a.prepareItems(cmd, nil, false); err != nil || a.items.key != "" || len(cmd.Args) != 1 {
+		t.Fatalf("关闭后仍保留物品会话或加载参数：%v %v", cmd.Args, err)
+	}
+	dir := filepath.Join(a.home, "builtin")
+	if err := os.WriteFile(dir, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.prepareItems(cmd, nil, true); err == nil || a.items.key != "" || len(cmd.Args) != 1 {
+		t.Fatal("组件目录不可写时仍允许启动")
+	}
+}
+
 func TestItemSession(t *testing.T) {
 	a := new(App)
 	items := []ItemRequest{{"goods", 190, 100, 0}, {"weapon", 8030000, 1, 10}, {"armor", 40000, 1, 0}}
@@ -43,7 +62,26 @@ func TestItemSession(t *testing.T) {
 		t.Fatal("未启动游戏时接受了领取")
 	}
 	cmd := exec.Command("me3.exe")
-	a.items.prepare(cmd, []Mod{{Kind: "natives", Path: `D:\mods\ringmods_items.dll`, Enabled: true}})
+	a.home = t.TempDir()
+	legacy := []Mod{{Kind: "natives", Path: `D:\mods\RingMods_Items.dll`, Enabled: true}}
+	if err := a.prepareItems(cmd, legacy, true); err == nil {
+		t.Fatal("允许同时加载旧插件")
+	}
+	legacy[0].Enabled = false
+	path := filepath.Join(a.home, "builtin", "ringmods_items.dll")
+	if err := os.Mkdir(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.prepareItems(cmd, legacy, true); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(b, itemDLL) || len(cmd.Args) != 3 || cmd.Args[1] != "--native" || cmd.Args[2] != path {
+		t.Fatalf("未加载配套组件：%v %v", cmd.Args, err)
+	}
 	if a.items.key == "" || cmd.Env[len(cmd.Env)-1] != "RINGMODS_ITEMS_V2="+a.items.key {
 		t.Fatal("未绑定本次离线启动")
 	}

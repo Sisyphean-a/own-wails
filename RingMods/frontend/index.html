@@ -127,19 +127,20 @@
 </dialog>
 <dialog id="tools-dialog" class="tools-dialog" aria-labelledby="tools-title">
   <div class="tools-header">
-    <div>
-      <h2 id="tools-title">物品与存档</h2>
-      <p>离线单人使用 · 操作前请先备份存档</p>
+    <h2 id="tools-title">物品与存档</h2>
+    <div class="tools-tabs" role="tablist" aria-label="工具分类">
+      <button id="tab-items" type="button" role="tab" aria-selected="true" aria-controls="panel-items" tabindex="0">物品获取</button>
+      <button id="tab-saves" type="button" role="tab" aria-selected="false" aria-controls="panel-saves" tabindex="-1">存档管理</button>
     </div>
+    <label class="items-switch">
+      <input id="enable-items" type="checkbox" role="switch" aria-describedby="items-switch-note">
+      启用内置物品功能
+      <small id="items-switch-note">下次启动生效</small>
+    </label>
     <button id="close-tools" class="icon-button" type="button" aria-label="关闭工具窗口" title="关闭">×</button>
-  </div>
-  <div class="tools-tabs" role="tablist" aria-label="工具分类">
-    <button id="tab-items" type="button" role="tab" aria-selected="true" aria-controls="panel-items" tabindex="0">物品获取</button>
-    <button id="tab-saves" type="button" role="tab" aria-selected="false" aria-controls="panel-saves" tabindex="-1">存档管理</button>
   </div>
   <div class="tools-body">
     <section id="panel-items" class="tool-panel" role="tabpanel" aria-labelledby="tab-items">
-      <p class="tool-warning">需先在当前加载配置中启用新版 <code>ringmods_items.dll</code>，再从本管理器「离线启动游戏」。仅在已备份存档、稳定单人场景使用；操作期间不要联机、加载、传送或切换角色。任务或关键物品可能影响任务进度；物品溢出时请检查木箱；接口返回只表示请求已调用，不代表到账，结果不明时先核对、不要重试。修改过的存档请勿用于官方联机。</p>
       <div id="item-result" class="tool-result-area" role="status" aria-live="polite" hidden></div>
       <div class="items-layout">
         <div class="catalog-pane">
@@ -241,7 +242,7 @@
   <h2 id="confirm-items-title">确认领取物品？</h2>
   <div id="confirm-items-summary" class="confirm-summary"></div>
   <div class="confirm-risks">
-    <p id="confirm-items-warning"><strong>确认风险：</strong>已先备份存档，游戏为离线单人，当前处于稳定场景且未联机、未加载、未传送、未切换角色；已启用新版 <code>ringmods_items.dll</code> 并从本管理器启动游戏。</p>
+    <p id="confirm-items-warning"><strong>确认风险：</strong>已先备份存档，游戏为离线单人，当前处于稳定场景且未联机、未加载、未传送、未切换角色；本次已开启内置物品功能并从本管理器离线启动游戏。</p>
     <p>任务或关键物品可能影响任务进度，溢出物品请检查木箱。已调用不代表到账，结果不明时请先在游戏内核对，不要重试。</p>
   </div>
   <form method="dialog">

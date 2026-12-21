@@ -8,28 +8,59 @@ dialog.tools-dialog {
 }
 dialog.tools-dialog[open] {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
 }
 .tools-header {
   display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 16px 20px 12px;
+  align-items: center;
+  gap: 18px;
+  padding: 10px 18px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
 }
-.tools-header > div {
-  flex: 1;
-  min-width: 0;
-}
 .tools-header h2 {
+  margin: 0;
   font-size: 17px;
-  line-height: 24px;
   font-weight: 600;
 }
-.tools-header p {
-  margin: 2px 0 0;
+.items-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.tools-header:has(#tab-saves[aria-selected=true]) .items-switch {
+  display: none;
+}
+.items-switch small {
   color: var(--muted);
+  font-size: 12px;
+}
+#enable-items {
+  appearance: none;
+  width: 34px;
+  height: 20px;
+  min-height: 0;
+  margin: 0;
+  padding: 3px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--edge);
+  cursor: pointer;
+}
+#enable-items::before {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: white;
+}
+#enable-items:checked {
+  background: var(--blue);
+}
+#enable-items:checked::before {
+  transform: translateX(14px);
 }
 .icon-button {
   width: 32px;
@@ -44,24 +75,23 @@ dialog.tools-dialog[open] {
 }
 .tools-tabs {
   display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 20px;
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
+  gap: 2px;
+  margin-right: auto;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--app);
 }
 .tools-tabs button {
-  min-height: 42px;
-  padding: 8px 16px;
+  min-height: 30px;
+  padding: 4px 14px;
   border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
+  border-radius: 6px;
   background: transparent;
   color: var(--muted);
 }
 .tools-tabs [aria-selected=true] {
-  color: var(--text);
-  border-bottom-color: var(--blue);
+  color: white;
+  background: var(--blue);
   font-weight: 600;
 }
 .tools-body {
@@ -743,8 +773,22 @@ dialog.confirm-dialog {
   .item-row[aria-current=true]:enabled:hover {
     background: rgba(59, 130, 246, .18);
   }
-  .tools-tabs button:enabled:hover {
+  .tools-tabs button[aria-selected=false]:hover {
     background: var(--hover);
+  }
+}
+
+@media (max-width:720px) {
+  .tools-header {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .tools-header h2 {
+    display: none;
+  }
+  .items-switch {
+    order: 1;
+    width: 100%;
   }
 }
 
@@ -792,6 +836,6 @@ dialog.confirm-dialog {
     padding: 8px 10px;
   }
   .tools-header {
-    padding: 12px 16px 8px;
+    padding: 8px 12px;
   }
 }

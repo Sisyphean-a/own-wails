@@ -31,7 +31,7 @@ func (a *App) launchConfig() (Library, error) {
 	return l, nil
 }
 
-func (a *App) Launch() error {
+func (a *App) Launch(withItems bool) error {
 	if !a.launchMu.TryLock() {
 		return errors.New("游戏正在启动或运行中，请勿重复启动。")
 	}
@@ -62,7 +62,10 @@ func (a *App) Launch() error {
 		return err
 	}
 	cmd := a.command("launch", "-g", "eldenring", "-p", l.Profile, "--online=false")
-	a.items.prepare(cmd, l.Mods)
+	if err = a.prepareItems(cmd, l.Mods, withItems); err != nil {
+		a.mu.Unlock()
+		return err
+	}
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err = cmd.Start()

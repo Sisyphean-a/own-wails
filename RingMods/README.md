@@ -58,17 +58,19 @@
 
 ### 获取物品（实验性）
 
-1. 目前只适配 Windows 国际版游戏文件版本 `2.7.2.0`。先备份存档。首次安装时，拖入与管理器配套的 `ringmods_items.dll`，安装并启用。**从固定领取版升级时**，退出游戏，在管理器中核对插件实际路径，将旧 DLL 另存到模组目录之外，再用新版替换原文件。不要同时启用两份；只更新管理器无法使用新版协议。
+1. 目前只适配 Windows 国际版游戏文件版本 `2.7.2.0`。先备份存档。若以前手动安装过 `ringmods_items.dll`，请先停用旧插件。在「工具 → 物品获取」勾选「启用内置物品功能」。默认关闭，开关会记住，下次离线启动时生效。
 2. 从管理器「离线启动游戏」，保持同一管理器运行。进入稳定单人场景后，按类别、中文名称或 ID 找到目标。道具数量为 1–999，其他类别每项 1 件；武器强化为 +0 至 +25，实际支持的等级和质变取决于当前游戏参数。例如搜索「卢恩弯弧」或 `190`，数量填 `100`。
 3. 单独领取或把多项加入清单，核对后确认。请求按顺序执行，遇到错误就停止，已执行的不会回滚。回执记录接口调用而非实际入库；背包满时检查木箱。若结果不明，请先核对，不要立即重试。
 
-目录来自 Hexinton v8.0.4 中文表，包含武器、护甲、护符、魔法与道具、战灰，并非所有条目都适合当前版本或角色。任务物品可能影响进度。不要在加载、传送、切换角色或联机时操作，不要将修改后的存档用于官方联机。停用插件不会撤销已保存的物品变更。
+目录来自 Hexinton v8.0.4 中文表，包含武器、护甲、护符、魔法与道具、战灰，并非所有条目都适合当前版本或角色。任务物品可能影响进度。不要在加载、传送、切换角色或联机时操作，不要将修改后的存档用于官方联机。关闭开关不会撤销已保存的物品变更。
 
 ## 从源码构建
 
-在 Windows amd64 上准备 Go、Wails v2、Node.js 和 npm。在 `RingMods/` 下运行：
+在 Windows amd64 上准备 Go、Wails v2、Node.js、npm 和 Rust Windows x64 工具链。以下示例使用已安装的 GNU Rust 和其自带的链接器，避免混用 PATH 中的其他 MinGW 运行库。在 `RingMods/` 下运行：
 
 ```powershell
+$env:RUSTUP_TOOLCHAIN = 'stable-x86_64-pc-windows-gnu'
+$env:RUSTFLAGS = '-C link-self-contained=yes -C linker=rust-lld'
 wails build
 go test ./...
 node --test frontend/config-fields.test.js
@@ -76,11 +78,10 @@ node --test frontend/config-fields.test.js
 
 先执行 Wails 构建以生成前端绑定及嵌入资源。管理器主程序为 `build/bin/RingMods.exe`。部分集成测试需要本机 ME3，未安装时会跳过相应测试。
 
-物品插件独立构建，需要 Rust Windows x64 工具链及匹配的链接器。在 `RingMods/` 下执行：
+`wails build` 会在生成绑定前自动构建并嵌入物品组件。单独验证 Rust 逻辑时运行：
 
 ```powershell
 cargo test --locked --release --manifest-path items/Cargo.toml
-cargo build --locked --release --manifest-path items/Cargo.toml
 ```
 
-将 `items/target/release/ringmods_items.dll` 与本次构建的管理器一起分发，物品功能以外无需启用该插件。物品目录 `items/catalog.tsv` 已嵌入管理器，无需安装 CE 或放置 CT 表。
+只需分发 `build/bin/RingMods.exe`。开启物品功能后，离线启动时会自动将配套组件写入 `%LOCALAPPDATA%\RingMods\builtin` 并交给 ME3 加载，无需手动导入。物品目录 `items/catalog.tsv` 已嵌入管理器，无需安装 CE 或放置 CT 表。

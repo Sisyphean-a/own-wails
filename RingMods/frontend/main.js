@@ -503,6 +503,10 @@ $('conflicts').onclick = () => run('检查冲突', async()=>{
 $('check').onclick = () => run('检查更新',CheckUpdates)
 $('stop-check').onclick = () => CancelUpdateCheck().catch(e=>fail(String(e)))
 $('refresh').onclick = () => run('读取配置',()=> '配置已刷新')
+const enableItems = $('enable-items')
+enableItems.checked = localStorage.getItem('ringmods.enableItems') === 'true'
+enableItems.onchange = () => localStorage.setItem('ringmods.enableItems', String(enableItems.checked))
+
 let launching = false
 function updateLaunch() {
   const blocked = mods.some(m=>m.Enabled&&m.Problem)
@@ -526,7 +530,7 @@ $('launch').onclick = async () => {
   launchProgress('正在检查配置…')
   const off = EventsOn('launch:progress', launchProgress)
   try {
-    await Launch()
+    await Launch(enableItems.checked)
     status('游戏已退出，卡顿记录目录：%LOCALAPPDATA%\\RingMods\\Stutter')
   } catch (e) {
     const [message,...detail] = String(e).split('\n')

@@ -19,12 +19,13 @@
 ## 离线物品请求
 
 - `catalog.go` 嵌入 `items/catalog.tsv`，以类别和 ID 共同标识物品。表中含游戏参数不一定支持的条目，不能以搜到物品代替当前游戏参数检查。
+- `wails.json` 在构建前编译物品 DLL 并由 Go 内嵌，避免单独分发导致版本错配。`prepareItems` 仅在开启时替换 `builtin` 下的组件并通过 ME3 `--native` 随本次离线启动加载，不写入模组清单；仍启用同名旧插件时阻止启动，避免重复加载或绕过开关。
 - `items_windows.go` 将领取请求限定到当前管理器离线启动的游戏。管理器与 `ringmods_items.dll` 使用独立的 V2 会话和共享映射，不兼容固定物品版，避免误发物品。整批输入先校验，再逐项请求，首次失败即停止；回执只计已调用条目，不等于验证到账，超时不自动重发。
 - `items/src/lib.rs` 在游戏任务内检查在线模式、多人会话、传送或新周目请求、本地角色、物品管理器及物品和强化参数。不要把 `GameMan.simple_loading_screen` 用作加载中的信号：它只控制加载画面样式，在角色正常活动时也可能为真。
 
 ## 卡顿诊断
 
-- Windows amd64 卡顿采集不需要独立程序，物品 DLL 是可选组件。`diagnostics_windows.go` 启动同一程序的 `--stutter` 子进程，`main.go` 在初始化 Wails 前分派给 `internal/stutter`，使采集与窗口生命周期互相独立。
+- Windows amd64 卡顿采集不需要独立程序。`diagnostics_windows.go` 启动同一程序的 `--stutter` 子进程，`main.go` 在初始化 Wails 前分派给 `internal/stutter`，使采集与窗口生命周期互相独立。
 - `App.Launch` 在 ME3 启动后、等待返回前调用 `recordSession`，按本次启用的 DLL 位置传入日志来源。采集进程不依赖管理器窗口存活；启动采集失败不撤销游戏启动。
 - `internal/stutter/analyzer_windows.go` 按游戏 PID 独占采集，用进程句柄判断退出，只结束自己的 PresentMon 会话。普通权限下不能假定 PresentMon 能检测目标退出。
 - `threads_windows.go` 对齐显示时段和线程采样，按线程 ID 与创建时间对照窗口首尾。入口模块不等于执行栈，最早存活线程不一定是主线程，状态命中次数不是等待时长。模块查询失败和线程采样中断在报告中明确标注，旧报告不能补算线程证据。
