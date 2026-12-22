@@ -67,6 +67,13 @@ func TestItemSession(t *testing.T) {
 	if err := a.prepareItems(cmd, legacy, true); err == nil {
 		t.Fatal("允许同时加载旧插件")
 	}
+	external := exec.Command("me3.exe")
+	if err := a.prepareItems(external, legacy, false); err != nil {
+		t.Fatalf("关闭内置组件后无法单独使用外置插件：%v", err)
+	}
+	if len(external.Args) != 1 || a.items.key == "" || external.Env[len(external.Env)-1] != "RINGMODS_ITEMS_V2="+a.items.key {
+		t.Fatal("外置插件应复用配置中的 DLL 并获得独立 V2 会话")
+	}
 	legacy[0].Enabled = false
 	path := filepath.Join(a.home, "builtin", "ringmods_items.dll")
 	if err := os.Mkdir(filepath.Dir(path), 0700); err != nil {

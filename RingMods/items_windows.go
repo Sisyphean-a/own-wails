@@ -31,10 +31,15 @@ func (a *App) prepareItems(cmd *exec.Cmd, mods []Mod, enabled bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.key = ""
+	external := false
 	for _, m := range mods {
 		if m.Enabled && m.Kind == "natives" && strings.EqualFold(filepath.Base(m.Path), "ringmods_items.dll") {
-			return errors.New("物品功能已内置，请先停用模组列表中的 ringmods_items.dll，再离线启动游戏。")
+			external = true
+			break
 		}
+	}
+	if enabled && external {
+		return errors.New("内置物品功能和外置 ringmods_items.dll 不能同时启用。请关闭内置开关，或停用模组列表中的外置插件。")
 	}
 	if enabled {
 		name := filepath.Join("builtin", "ringmods_items.dll")
@@ -47,6 +52,8 @@ func (a *App) prepareItems(cmd *exec.Cmd, mods []Mod, enabled bool) error {
 			return fmt.Errorf("无法写入内置物品组件：%w", err)
 		}
 		cmd.Args = append(cmd.Args, "--native", path)
+	}
+	if enabled || external {
 		var key [16]byte
 		rand.Read(key[:])
 		s.key = fmt.Sprintf("%x", key)
@@ -95,7 +102,7 @@ func (a *App) GiveItems(items []ItemRequest) (result ItemResult, err error) {
 	}
 	h, _, err := openMapping.Call(windows.FILE_MAP_WRITE, 0, uintptr(unsafe.Pointer(name)))
 	if h == 0 {
-		return result, fmt.Errorf("未连接到内置物品组件，请确认游戏已加载且启动后未重启管理器：%w", err)
+		return result, fmt.Errorf("未连接到物品组件，请确认插件支持 V2、游戏已加载且启动后未重启管理器：%w", err)
 	}
 	defer windows.CloseHandle(windows.Handle(h))
 	slot, err := mapItemSlot(windows.Handle(h))
